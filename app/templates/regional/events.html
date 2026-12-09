@@ -33,6 +33,7 @@
         <p>{{ portal_spawn_status.next_attempt_label }}</p>
         <p><strong>Chance efetiva: {{ portal_spawn_status.effective_chance_pp }}%</strong> = {{ portal_spawn_status.base_chance_pp }}% base + {{ portal_spawn_status.failure_bonus_pp }} p.p. por falhas + {{ portal_spawn_status.explorer_bonus_pp }} p.p. dos Exploradores.</p>
         <p>{{ portal_spawn_status.failure_stacks }} falha(s) consecutiva(s) de {{ portal_spawn_status.maximum_failure_stacks }}.</p>
+        <p><a href="/guide#portal-proxima-tentativa">Como funciona a próxima tentativa no Guia</a></p>
         {% if portal_spawn_status.failure_cap_reached %}<p class="evolution-status evolution-status--warning">Teto de falhas atingido</p>{% endif %}
         {% if portal_spawn_status.cooldown_until_iso %}<p>Cooldown até <time data-evolution-countdown="{{ portal_spawn_status.cooldown_until_iso }}" datetime="{{ portal_spawn_status.cooldown_until_iso }}">{{ portal_spawn_status.cooldown_until_label }}</time>.</p>{% endif %}
         <small>A chance vale para uma Vigília elegível e não garante o surgimento. Portais podem continuar surgindo enquanto o jogo está fechado.</small>

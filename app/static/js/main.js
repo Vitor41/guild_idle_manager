@@ -1134,6 +1134,8 @@ function replaceGameContent(html, responseUrl, previousPath, scrollPosition, upd
   initializeUpdateChecks(currentMain);
   initializeGameGuideForContent(parsedDocument, currentMain);
   window.initializeEquipmentDetails?.(currentMain);
+  window.initializeEquipmentSwap?.(currentMain);
+  window.initializeEquipmentPicker?.(currentMain);
   window.initializeBuildingResetDialogs?.(currentMain);
   initializeMarketEstimates(currentMain);
   syncRegionalEventNoticeDialogs(parsedDocument, Boolean(nextUrl.hash));

@@ -10,7 +10,7 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 - **Limite da suíte Python ampla:** a execução inicial de 383 testes registrou 10 falhas, 11 erros e 4 skips. Os 21 casos afetados passaram em retestes direcionados, mas aquela suíte Python completa não foi repetida e não é declarada aprovada. Separadamente, a suíte Node de 81 testes descrita no status ML-052–057 passou integralmente, sem skips.
 - **Publicação histórica:** `DEV-v0.9.0` foi publicada pelo PR #20; o workflow `42892585858` concluiu verde e a suíte ampla daquela integração passou com 364 testes e 4 skips.
 - O registro começou com 11 anotações em 2026-11-01 e foi ampliado desde então.
-- 57 melhorias registradas: `ML-001` a `ML-057`.
+- 64 melhorias registradas: `ML-001` a `ML-064`.
 - 14 bugs registrados: `BUG-001` a `BUG-014`.
 - O lote inicial de 12 correções foi implementado no ramo `fix/ml-bugs-followup`; a validação automatizada daquele lote consta nas respectivas evidências abaixo.
 - A existência de instalador e assinatura confirma a publicação; não equivale ao aceite visual do usuário no aplicativo instalado.
@@ -200,6 +200,23 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 - **Pedido:** remover somente esses contadores dos cabeçalhos de Missões e Masmorras, incluindo Chefes quando apresentados nessa tela. Preservar título, imagem, texto contextual e navegação para ofertas da Vigília.
 - **Critério de conclusão:** conferir ambas as telas em campanha nova e existente, sem deixar espaço vazio ou desalinhamento no cabeçalho; não alterar as contagens e estados necessários nas listas, no histórico ou na lógica de coleta.
 - **Implementação/evidência:** removidos o bloco `desktop-operations-intro__counts` e o contador “opções nesta faixa” dos cabeçalhos de `app/templates/missions/index.html` e `app/templates/dungeons/index.html`; o cabeçalho desktop passou a uma coluna em `app/static/css/desktop-theme.css`. Títulos, textos contextuais, links da Vigília, filtros, listas, histórico, atalho de recompensas e botões de coleta foram preservados. Sem alteração de regras, banco, migrações, dependências ou outras telas.
+
+## Lote DEV 0.12 e Windows 1.0
+
+Escopo registrado em 2026-12-09. ML-058–063 estão implementadas e testadas no candidato da branch `feature/dev-0.12-windows-1.0`, aguardando revisão CR/DA. ML-064 permanece bloqueada até os gates coordenados; não houve empacotamento 1.0, publicação ou instalação. Os nomes abaixo referenciam os PNGs originais fornecidos pelo usuário; as capturas não fazem parte do repositório.
+
+- **ML-058 | Mercado** (`image(20261209-180136).png`): compactar o card de Kit de Suprimentos, alinhar quantidade, MAX e Vender e agrupar preço unitário, total e prazo sem suprimir dados.
+- **ML-059 | Docas** (`image(20261209-180138).png`): cards compactos em duas colunas quando couber, ou uma em largura estreita; preservar dados, separar raridade dos detalhes e alinhar Quantidade e Comprar.
+- **ML-060 | Construções** (`image(20261209-180140).png`): compactar Alojamento; separar visualmente Madeira do grupo Benefício atual/Próximo marco, sem remover informações.
+- **ML-061 | Vigílias** (`image(20261209-180142).png`): borda de raridade nos mercenários indisponíveis, mantendo rótulo legível; separar os dois CTAs de suprimento, lado a lado quando couber, com estilos distintos e sem alterar ações.
+- **ML-062 | Guia** (`image(20261209-180144).png`): mover regras e cálculo de Próxima tentativa para seção indexada no Guia; revisar explicações análogas em outras telas, evitando duplicação; manter estado e tempo restante na interface.
+- **ML-063 | Equipar item** (`image(20261209-180147).png`): substituir o seletor por fluxo visual definido com DA, sem redesenhar a tela inteira; preservar compatibilidade, inventário, slots e confirmação ponta a ponta.
+- **ML-064 | Distribuição Windows**: validar os sete pontos na DEV 0.12 e registrar DA/CR antes de empacotar 1.0. Instalador normal, independente do ambiente dev; explicar e pedir confirmação para pré-requisitos ou elevação necessários, sem instalação/download silenciosos. Testar instalação, primeira abertura, criação e reabertura de campanha e desinstalação, preferencialmente em Windows limpo. Entregar caminho, requisitos, instruções e limites de verificação, sem publicar ou enviar a terceiros.
+- **Em investigação, sem ID de BUG | Taverna** (`image(20261209-180149).png`): verificar se o cooldown de 12 h é reiniciado após cerca de 8 h fora. Comparar timestamps persistidos, vencimento offline e reaberturas repetidas em campanha descartável; verificar referência de relógio frente à Vigília de 6 h sem forçar igualdade entre contadores. O print não confirma defeito. Abrir BUG e testar antes/depois somente se confirmado.
+
+**Resultado da investigação Taverna:** não foi reproduzido reset. Em campanha descartável, o vencimento persistido continuou em T+12 h depois de 8 h fora e de duas reaberturas; restavam 4 h e a próxima rolagem ocorreu apenas no vencimento. A Vigília avançou em ciclos independentes de 6 h e o limite offline permaneceu em 8 h. Não foi aberto BUG.
+
+**Validação local do candidato:** 84 testes Node, 69 testes Python focados de domínio, 62 contratos visuais/rotas/Taverna e 1 smoke HTTP descartável passaram, sem skips. O relatório de critérios, comandos e limites foi encaminhado para revisão CR/DA; a inspeção visual coordenada continua pendente. Nenhuma alteração de save real, pacote ou instalação foi feita.
 
 ## Bugs / Inconsistências
 

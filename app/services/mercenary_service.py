@@ -17,6 +17,7 @@ from app.repositories.mercenary_repository import (
     list_mercenaries_by_guild,
     spend_gold,
 )
+from app.repositories.item_repository import list_available_item_instances_by_guild
 from app.services.building_service import ensure_guild_buildings, get_mercenary_limit
 from app.services.equipment_service import (
     annotate_item_bonus_view,
@@ -183,6 +184,10 @@ def get_mercenary_detail_context(
         item.slot_label = get_equipment_slot_label(item.equipment_slot)
         annotate_item_bonus_view(item)
     available_equipment = get_available_equipment_for_mercenary(db, guild.id, mercenary)
+    free_equipment_count = sum(
+        item.item_template.item_type == "equipment"
+        for item in list_available_item_instances_by_guild(db, guild.id)
+    )
     replacement_candidates = [
         item for item in summary.get("equipment_items", [])
         if normalize_equipment_slot(item.equipment_slot) in {"ring", "earring"}
@@ -201,6 +206,7 @@ def get_mercenary_detail_context(
         "mercenary": mercenary,
         "attribute_summary": summary,
         "available_equipment": available_equipment,
+        "free_equipment_count": free_equipment_count,
         "equipment_replacement_candidates": replacement_candidates,
         "skills": skills,
         "skill_effect_label": effect_label,

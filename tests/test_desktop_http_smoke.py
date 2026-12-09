@@ -192,6 +192,8 @@ with tempfile.TemporaryDirectory() as data_dir:
             equipped_to_mercenary_id=None,
             equipment_slot="ring",
             required_level=1,
+            bonus_power=3,
+            bonus_rolls=[],
         )
         foreign_guild = Guild(campaign_id=None, name="Guilda externa do smoke", level=1)
         db.add(foreign_guild)
@@ -487,6 +489,14 @@ with tempfile.TemporaryDirectory() as data_dir:
         assert b"= +17 aplicado" in equipment_detail_page
         assert b"/static/js/equipment-details.js" in equipment_detail_page
 
+        double_slot_equipment_page = request(f"/mercenaries/{equipment_route_mercenary_id}")[2]
+        assert b"data-equipment-picker" in double_slot_equipment_page
+        assert b"name=\"item_instance_id\"" in double_slot_equipment_page
+        assert b"data-equipment-picker-review-button" in double_slot_equipment_page
+        assert b"name=\"replacement_item_instance_id\"" in double_slot_equipment_page
+        assert b"data-equipment-picker-confirm" in double_slot_equipment_page
+        assert b"Atributos: FOR +3" in double_slot_equipment_page
+
         def assert_equipment_error(location, expected_path, expected_reason):
             assert location, "equipment rejection should preserve a safe return location"
             parsed = urlsplit(location)
@@ -516,6 +526,14 @@ with tempfile.TemporaryDirectory() as data_dir:
             f"/mercenaries/{equipment_route_mercenary_id}",
             "Escolha qual equipamento deste slot deseja substituir.",
         )
+        slot_error_query = parse_qs(urlsplit(slot_failure_location).query)
+        assert slot_error_query.get("selected_equipment") == [str(equipment_route_free_item_id)]
+        restored_picker_page = request(slot_failure_location)[2]
+        restored_item_radio = re.search(
+            rb'<input id="equipment-choice-' + str(equipment_route_free_item_id).encode("ascii") + rb'"[^>]*>',
+            restored_picker_page,
+        )
+        assert restored_item_radio and b" checked" in restored_item_radio.group(0)
         with SessionLocal() as db:
             assert db.get(GuildItemInstance, equipment_route_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
@@ -614,6 +632,7 @@ with tempfile.TemporaryDirectory() as data_dir:
         assert success_status == 303
         assert urlsplit(success_location).path == f"/mercenaries/{equipment_route_mercenary_id}"
         assert "error=" not in success_location
+        assert b'data-equipment-action-result' in request(success_location)[2]
         with SessionLocal() as db:
             assert db.get(GuildItemInstance, equipment_route_equipped_item_id).equipped_to_mercenary_id is None
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
@@ -1734,7 +1753,7 @@ with tempfile.TemporaryDirectory() as data_dir:
             f"/regional/events?section=rebellions&selected_mercenary_id={reinforce_worker_id}",
         )
         selected_reinforcement = re.search(
-            rb'<label class="regional-team-member"><input[^>]*value="' + str(reinforce_worker_id).encode("ascii")
+            rb'<label class="regional-team-member" data-rarity="[^"]*"><input[^>]*value="' + str(reinforce_worker_id).encode("ascii")
             + rb'"[^>]*checked>.*?<strong data-reinforcement-badge="' + str(reinforce_worker_id).encode("ascii")
             + rb'">' + "Refor\u00e7o selecionado</strong></label>".encode("utf-8"),
             selected_central_body, re.S,

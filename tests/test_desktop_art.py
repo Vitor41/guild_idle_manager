@@ -115,8 +115,16 @@ const initialize = source.match(/function initializeMarketEstimates\(root = docu
 if (!format || !update || !initialize) throw new Error('Market estimate helpers are missing');
 const helpers = new Function(`${format[0]}; ${update[0]}; ${initialize[0]}; return {initializeMarketEstimates, updateMarketEstimate};`)();
 const node = {dataset: {durationBase: '10', timeReduction: '20'}, textContent: '', closest: () => form};
-const quantity = {value: '3'};
-const form = {dataset: {}, querySelector: () => quantity, querySelectorAll: () => [node]};
+const quantity = {value: '3', min: '1', max: '10', step: '1'};
+const total = {textContent: ''};
+const sellButton = {dataset: {}, disabled: false};
+const form = {
+  dataset: {unitPrice: '2'},
+  querySelector: (selector) => selector === '[data-market-quantity]' ? quantity
+    : selector === '[data-market-total]' ? total
+      : selector === '.market-sell-button' ? sellButton : null,
+  querySelectorAll: () => [node],
+};
 const replacementRoot = {querySelectorAll: (selector) => selector === '[data-market-estimate]' ? [node] : []};
 helpers.initializeMarketEstimates(replacementRoot);
 if (node.textContent !== 'Prazo estimado: 24 s.') throw new Error(node.textContent);
@@ -234,7 +242,7 @@ if (/Base antes da redução|redução do Mercado/.test(equipmentNode.textConten
         self.assertIn('href="/regional/events?section=portals#regional-event-{{ pending_portal_notice.event_id }}"', portal_dialog)
         self.assertIn("data-async-navigation data-regional-notice-close", portal_dialog)
         self.assertIn('id="regional-rebellion-notice"', base)
-        self.assertIn("desktop-evolution.css') }}?v=20261126-2", base)
+        self.assertIn("desktop-evolution.css') }}?v=20261209-3", base)
 
         self.assertIn('body[data-app-mode="desktop"] a', theme)
         self.assertLess(base.index("desktop-theme.css"), base.index("desktop-evolution.css"))
@@ -305,12 +313,13 @@ if (/Base antes da redução|redução do Mercado/.test(equipmentNode.textConten
         self.assertIn('class="regional-offer-dialog__summary"', body)
         self.assertIn("offer.description_snapshot", body)
         self.assertLess(body.index("class=\"regional-offer-dialog__summary\""), body.index("drop_preview("))
-        self.assertLess(body.index("drop_preview("), body.index('action="/regional/offers/{{ offer.id }}/start"'))
-        self.assertIn('method="post" action="/regional/offers/{{ offer.id }}/start"', body)
-        self.assertIn('data-supply-quote-url="/regional/offers/{{ offer.id }}/supply-quote"', body)
-        self.assertIn("offer_team_fieldset(offer, available_mercenaries)", body)
-        self.assertIn('name="supply_mode"', body)
-        self.assertIn('formaction="/regional/offers/{{ offer.id }}/prepare"', body)
+        self.assertLess(body.index("drop_preview("), body.index("offer_action_form("))
+        component = (ROOT / "app" / "templates" / "components" / "regional_offer_actions.html").read_text(encoding="utf-8")
+        self.assertIn('method="post" action="/regional/offers/{{ offer.id }}/start"', component)
+        self.assertIn('data-supply-quote-url="/regional/offers/{{ offer.id }}/supply-quote"', component)
+        self.assertIn("offer_team_fieldset(offer, available_mercenaries)", component)
+        self.assertIn('name="supply_mode"', component)
+        self.assertIn('formaction="/regional/offers/{{ offer.id }}/prepare"', component)
 
         self.assertRegex(
             css,
@@ -352,7 +361,7 @@ if (/Base antes da redução|redução do Mercado/.test(equipmentNode.textConten
         self.assertIn("overflow-x: auto", declarations)
         self.assertIn("overscroll-behavior-x: contain", declarations)
         self.assertRegex(theme, r'body\[data-app-mode="desktop"\]\s+#equipamentos-materiais\s*>\s*\.guide-catalog-table-wrap:focus-visible\s*\{[^}]*outline: 3px solid var\(--gold-2\)[^}]*outline-offset: 3px')
-        self.assertIn("desktop-theme.css') }}?v=20261126-2", base)
+        self.assertIn("desktop-theme.css') }}?v=20261209-3", base)
 
     def test_desktop_ui_asset_references_resolve_through_the_art_manifest(self):
         manifest = json.loads((ART_ROOT / "manifest.json").read_text(encoding="utf-8"))

@@ -29,7 +29,7 @@
       </div>
     </header>
 
-    {% if message %}<p class="success-message">{{ message }}</p>{% endif %}
+    {% if message == "Equipamento equipado." %}<p class="success-message equipment-action-result" role="status" tabindex="-1" data-equipment-action-result>{{ message }}</p>{% elif message %}<p class="success-message">{{ message }}</p>{% endif %}
     {% if error %}<p class="error-message" role="alert">{{ error }}{% if diagnostic_id %} Referência de diagnóstico: {{ diagnostic_id }}. Log: %LOCALAPPDATA%\GuildIdleManager\logs\gameplay-actions.log{% endif %}</p>{% endif %}
 
     <div class="dashboard-grid">
@@ -176,34 +176,62 @@
       {% endfor %}</div>{% else %}<p class="note">Esta classe ainda não possui habilidades.</p>{% endif %}
     </section>
 
-    <section class="panel table-panel" aria-labelledby="available-equipment-title">
+    <section class="panel table-panel equipment-picker-section" aria-labelledby="available-equipment-title">
       <h2 id="available-equipment-title">Equipar item</h2>
-      {% if available_equipment %}
-        <form class="inline-form" method="post" action="/mercenaries/{{ mercenary.id }}/equip" data-equipment-swap>
-          <select name="item_instance_id" required data-equipment-swap-item>
-            <option value="">Escolha um equipamento</option>
-            {% for item in available_equipment %}
-              <option value="{{ item.id }}" data-replacement-required="{{ 'true' if item.replacement_required else 'false' }}" data-replacement-candidate-ids="{{ item.replacement_candidate_ids | tojson }}">
-                {{ item.view_icon if item.view_icon is defined else '◇' }} {{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %} | {{ item.slot_label }} | {{ item.rarity_label }} | nível mínimo {{ item.required_level }}
-                {% for roll in item.bonus_rolls_view %}| {% if roll.kind == 'strong' %}FORTE {{ roll.label }} +{{ roll.value }}{% else %}{{ roll.label }}{% endif %}{% endfor %}
-                | Poder {{ item.equipment_power_score }} | {{ '+' if item.comparison_delta >= 0 else '' }}{{ item.comparison_delta }}{% if item.replacement_required %} · escolha abaixo qual item deste slot substituir{% elif item.comparison_current_name %} vs. {{ item.comparison_current_name }}{% endif %}
-                | {{ item.class_restriction_label }}
-              </option>
-            {% endfor %}
-          </select>
-          <label data-equipment-replacement-field hidden>
-            <span>Escolha qual dos dois equipamentos do slot será substituído</span>
-            <select name="replacement_item_instance_id" data-equipment-swap-replacement>
-              <option value="">Escolha o equipamento a substituir</option>
-              {% for item in equipment_replacement_candidates %}
-                <option value="{{ item.id }}" data-slot="{{ item.replacement_slot }}">{{ item.slot_label }} · {{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <button type="submit">Equipar</button>
-        </form>
+      <p class="note">A seleção não altera o inventário. A troca só é enviada depois de revisar o item e o espaço.</p>
+      {% if mercenary.status != 'available' %}
+        <p class="note" role="status">Este mercenário está ocupado. Aguarde a atividade terminar para equipar.</p>
+        <button type="button" disabled>Escolher equipamento</button>
+      {% elif available_equipment %}
+        <button type="button" class="secondary-button equipment-picker-open" data-equipment-picker-open aria-haspopup="dialog" aria-controls="equipment-picker-{{ mercenary.id }}">Escolher equipamento</button>
+        <dialog class="equipment-picker-dialog" id="equipment-picker-{{ mercenary.id }}" aria-labelledby="equipment-picker-title-{{ mercenary.id }}" data-equipment-picker>
+          <form id="equipment-picker-form-{{ mercenary.id }}" class="equipment-picker__form" method="post" action="/mercenaries/{{ mercenary.id }}/equip" data-equipment-picker-form data-equipment-swap>
+            <header class="equipment-picker__header">
+              <div><p class="eyebrow">Equipar item</p><h2 id="equipment-picker-title-{{ mercenary.id }}" tabindex="-1">{{ mercenary.name }}</h2><p>{{ mercenary.class_label }} · nível {{ mercenary.level }} · classe e nível validados ao enviar</p></div>
+              <button class="secondary-button equipment-picker__close" type="button" aria-label="Fechar seleção de equipamento" data-equipment-picker-close>×</button>
+            </header>
+            <div class="equipment-picker__body">
+              <fieldset class="equipment-picker__options" data-equipment-picker-options>
+                <legend>Equipamentos compatíveis disponíveis</legend>
+                <div class="equipment-picker__list">
+                  {% for item in available_equipment %}
+                    <label class="equipment-picker-option" data-rarity="{{ item.item_template.rarity or '' }}" for="equipment-choice-{{ item.id }}">
+                      <input id="equipment-choice-{{ item.id }}" type="radio" name="item_instance_id" value="{{ item.id }}" data-equipment-item data-instance-name="{{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %}" data-slot-label="{{ item.slot_label }}" data-rarity-label="{{ item.rarity_label }}" data-required-level="{{ item.required_level }}" data-occupied-count="{{ item.occupied_slot_count }}" data-slot-capacity="{{ item.slot_capacity }}" data-power="{{ item.equipment_power_score }}" data-comparison="{{ '+' if item.comparison_delta >= 0 else '' }}{{ item.comparison_delta }}" data-replacement-required="{{ 'true' if item.replacement_required else 'false' }}" data-replacement-candidate-ids="{{ item.replacement_candidate_ids|tojson }}" data-auto-replacement-item-id="{{ item.auto_replacement_item_id or '' }}" data-auto-replacement-name="{{ item.auto_replacement_item_name or '' }}" data-auto-replacement-slot="{{ item.auto_replacement_slot_label or '' }}"{% if item.id == selected_equipment_item_id %} checked{% endif %}>
+                      {% if item.icon_path %}<img class="equipment-picker-option__icon" src="{{ url_for('static', path=item.icon_path) }}" width="48" height="48" alt="">{% else %}<span class="equipment-picker-option__icon equipment-picker-option__fallback" aria-hidden="true">{{ item.view_icon if item.view_icon is defined else '◇' }}</span>{% endif %}
+                      <span class="equipment-picker-option__content"><strong>{{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %}</strong><small>Instância #{{ item.id }} · {{ item.slot_label }} · {{ item.rarity_label }} · nível mínimo {{ item.required_level }} · refino +{{ item.upgrade_level }}</small><small>{{ item.class_restriction_label }} · poder {{ item.equipment_power_score }} · comparação {{ '+' if item.comparison_delta >= 0 else '' }}{{ item.comparison_delta }}</small>
+                        {% if item.equipment_bonus_groups_view %}<small class="equipment-picker-option__attributes">Atributos: {% for bonus in item.equipment_bonus_groups_view %}{{ bonus.label }} +{{ bonus.total_value }}{% if not loop.last %} · {% endif %}{% endfor %}</small>{% endif %}
+                        {% if item.bonus_rolls_view %}<span class="equipment-picker-option__bonuses">{% for roll in item.bonus_rolls_view %}<span>{% if roll.kind == 'strong' %}FORTE {{ roll.label }} +{{ roll.value }}{% else %}{{ roll.label }}{% endif %}</span>{% endfor %}</span>{% endif %}
+                      </span>
+                    </label>
+                  {% endfor %}
+                </div>
+              </fieldset>
+              <section class="equipment-picker__review" data-equipment-picker-review aria-labelledby="equipment-picker-review-title-{{ mercenary.id }}" aria-live="polite" hidden>
+                <h3 id="equipment-picker-review-title-{{ mercenary.id }}" tabindex="-1">Revisar equipamento</h3>
+                <dl><div><dt>Destinatário</dt><dd>{{ mercenary.name }} · {{ mercenary.class_label }} · nível {{ mercenary.level }}</dd></div><div><dt>Novo item</dt><dd data-equipment-review-item></dd></div><div><dt>Espaço</dt><dd data-equipment-review-slot></dd></div>
+                  <div data-equipment-auto-replacement hidden><dt>Equipamento atual</dt><dd><span data-equipment-review-old></span> → volta ao inventário</dd></div>
+                </dl>
+                <label data-equipment-replacement-field hidden><span>Escolha qual instância deste espaço será substituída</span>
+                  <select name="replacement_item_instance_id" data-equipment-swap-replacement>
+                    <option value="">Escolha um equipamento para substituir</option>
+                    {% for item in equipment_replacement_candidates %}<option value="{{ item.id }}" data-slot="{{ item.replacement_slot }}"{% if item.id == selected_replacement_item_id %} selected{% endif %}>{{ item.slot_label }} · {{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %} · instância #{{ item.id }}</option>{% endfor %}
+                  </select>
+                </label>
+                <p class="note" data-equipment-picker-note hidden></p>
+              </section>
+            </div>
+            <footer class="equipment-picker__actions">
+              <button type="button" class="secondary-button" data-equipment-picker-close>Fechar</button>
+              <button type="button" class="secondary-button" data-equipment-picker-back hidden>Voltar à lista</button>
+              <button type="button" class="secondary-button" data-equipment-picker-review-button disabled>Revisar seleção</button>
+              <button type="submit" data-equipment-picker-confirm hidden disabled>Equipar</button>
+            </footer>
+          </form>
+        </dialog>
+      {% elif free_equipment_count == 0 %}
+        <p class="note" role="status">Não há equipamentos livres no inventário.</p>
       {% else %}
-        <p class="note">Nenhum equipamento livre disponível para este nível.</p>
+        <p class="note" role="status">Não há equipamento livre compatível com a classe e o nível deste mercenário.</p>
       {% endif %}
     </section>
   </section>
