@@ -1376,6 +1376,7 @@ async function fetchEquipmentStateAfterUncertainAction(previousUrl) {
 }
 
 function lockEquipmentPickerUntilReload(form, previousUrl) {
+  form.dataset.equipmentSyncRequired = "true";
   const confirmButton = form.querySelector("[data-equipment-picker-confirm]");
   if (confirmButton) {
     confirmButton.disabled = true;

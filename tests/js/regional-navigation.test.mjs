@@ -464,6 +464,7 @@ test("failed equipment revalidation leaves confirmation blocked but keeps the mo
     focus(options) { this.focusOptions = options; },
   };
   const form = {
+    dataset: {},
     removeAttribute(name) { attributes.delete(name); },
     querySelector(selector) {
       return selector === "[data-equipment-picker-confirm]" ? confirm
@@ -482,6 +483,7 @@ test("failed equipment revalidation leaves confirmation blocked but keeps the mo
 
   context.lockEquipmentPickerUntilReload(form, "http://localhost/mercenaries/77");
 
+  assert.equal(form.dataset.equipmentSyncRequired, "true");
   assert.equal(confirm.disabled, true);
   assert.match(confirm.textContent, /Atualize o estado/);
   assert.equal(note.hidden, false);

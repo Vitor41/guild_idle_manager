@@ -204,6 +204,11 @@
         confirmButton.hidden = !value;
       };
       const updateConfirmState = () => {
+        if (form.dataset.equipmentSyncRequired === "true") {
+          confirmButton.disabled = true;
+          confirmButton.textContent = "Atualize o estado antes de confirmar";
+          return;
+        }
         const item = selectedItem();
         const requiresReplacement = item?.dataset.replacementRequired === "true";
         confirmButton.disabled = !reviewing || !item || (requiresReplacement && !replacementSelect.value) || submitting;
@@ -239,12 +244,17 @@
           ? `${item.dataset.autoReplacementSlot || "Espaço"}: ${item.dataset.autoReplacementName} · instância #${item.dataset.autoReplacementItemId}`
           : "";
         if (note) {
-          note.hidden = !required && !hasAutoReplacement;
-          note.textContent = required
-            ? "Escolha uma instância ocupada. A troca e a devolução ao inventário acontecem juntas após confirmar."
-            : hasAutoReplacement
-              ? "O equipamento atual volta ao inventário na mesma ação que equipa o novo item."
-              : "A confirmação envia uma única ação de equipamento.";
+          if (form.dataset.equipmentSyncRequired === "true") {
+            // Keep the recovery link visible until the authoritative state is reloaded.
+            note.hidden = false;
+          } else {
+            note.hidden = !required && !hasAutoReplacement;
+            note.textContent = required
+              ? "Escolha uma instância ocupada. A troca e a devolução ao inventário acontecem juntas após confirmar."
+              : hasAutoReplacement
+                ? "O equipamento atual volta ao inventário na mesma ação que equipa o novo item."
+                : "A confirmação envia uma única ação de equipamento.";
+          }
         }
         updateConfirmState();
       };

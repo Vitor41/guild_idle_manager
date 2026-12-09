@@ -220,6 +220,8 @@ Escopo registrado em 2026-12-09. ML-058–063 estão implementadas e testadas no
 
 **Retestes após a triagem CR/DA:** `python -B -m unittest tests.test_guide_routes tests.test_dev012_tavern_cooldown tests.test_dev012_building_get_race` passou 11/11; o smoke HTTP completo `tests.test_desktop_http_smoke` passou 1/1 com campanha descartável e allowlist local de dependências; `node --test tests/js/regional-navigation.test.mjs tests/frontend/equipment-picker.test.js` passou 14/14, sem skips. `git diff --check` passou. Isso é evidência focal adicional ao candidato, não aprovação CR/DA do lote inteiro.
 
+**Reteste CR e correção residual de ML-063:** no commit `a33fb6df28279b90dc16f7aa83d0b525d9a08a9a`, CR repetiu 86 testes Node e 12 Python; Guia, Taverna e BUG-015 foram aprovados. O único P2 restante era a perda do aviso/link “Recarregar estado” após falha tanto do POST quanto do GET de recuperação, seguida de troca de seleção ou fechamento e reabertura do seletor. A correção atual marca o formulário como aguardando sincronização e impede `updateSelection` de ocultar/substituir o alerta; o bloqueio de envio permanece. `node --test tests/frontend/equipment-picker.test.js tests/js/regional-navigation.test.mjs` passou 15/15, sem skips, cobrindo seleção alternativa, fechar/reabrir, preservação do link/foco e bloqueio de segundo envio. `python -B -m unittest tests.test_ml056_roster_result_views tests.test_stage5_ui_contracts` passou 26/26; os contratos verificam os cache keys `20261209-4` de `main.js` e `equipment-details.js`. `git diff --check` passou. Esta correção aguarda reteste focal CR/DA; não autoriza empacotar a versão 1.0.
+
 ## Bugs / Inconsistências
 
 ### ML-024 — Permitir cancelar uma venda em andamento no Mercado

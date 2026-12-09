@@ -24,6 +24,7 @@ function mountPicker({ requiresReplacement = true } = {}) {
       value: "",
       textContent: "",
       open: false,
+      children: [],
       addEventListener(type, handler) {
         const callbacks = listeners.get(type) || [];
         callbacks.push(handler);
@@ -48,10 +49,21 @@ function mountPicker({ requiresReplacement = true } = {}) {
       focus() { document.activeElement = this; },
       setAttribute(name, value) { attributesMap.set(name, value); },
       getAttribute(name) { return attributesMap.get(name) ?? null; },
+      removeAttribute(name) { attributesMap.delete(name); },
+      replaceChildren(...children) { this.children = children; },
+      querySelector(selector) {
+        return selector === "a[href]" ? this.children.find((child) => child.href) || null : null;
+      },
     };
   };
 
-  const document = { activeElement: null };
+  const document = {
+    activeElement: null,
+    createElement(tagName) {
+      return { tagName: tagName.toUpperCase(), focus() { document.activeElement = this; } };
+    },
+    createTextNode(textContent) { return { textContent }; },
+  };
   const opener = makeElement("opener");
   const dialog = makeElement("dialog");
   dialog.id = "equipment-picker-mercenary-7";
@@ -86,6 +98,18 @@ function mountPicker({ requiresReplacement = true } = {}) {
   radio.dataset.replacementRequired = String(requiresReplacement);
   radio.dataset.replacementCandidateIds = requiresReplacement ? "[12,13]" : "[]";
   radio.dataset.autoReplacementItemId = "";
+  const alternateRadio = makeElement("alternate-radio");
+  alternateRadio.value = "45";
+  alternateRadio.dataset.equipmentItem = "true";
+  alternateRadio.dataset.instanceName = "Espada reforçada";
+  alternateRadio.dataset.slotLabel = "Mão principal";
+  alternateRadio.dataset.rarityLabel = "Épico";
+  alternateRadio.dataset.requiredLevel = "8";
+  alternateRadio.dataset.occupiedCount = "0";
+  alternateRadio.dataset.slotCapacity = "1";
+  alternateRadio.dataset.replacementRequired = "false";
+  alternateRadio.dataset.replacementCandidateIds = "[]";
+  alternateRadio.dataset.autoReplacementItemId = "";
   const closeButtonA = makeElement("close-a");
   const closeButtonB = makeElement("close-b");
   const placeholder = { value: "", hidden: false, disabled: false };
@@ -111,7 +135,7 @@ function mountPicker({ requiresReplacement = true } = {}) {
   review.querySelector = (selector) => selector === "h3" ? reviewTitle : null;
   form.querySelector = (selector) => selector === "[data-equipment-picker-form]" ? null : formSelectors.get(selector) || null;
   form.querySelectorAll = (selector) => {
-    if (selector === "[data-equipment-item]") return [radio];
+    if (selector === "[data-equipment-item]") return [radio, alternateRadio];
     if (selector === "[data-equipment-picker-close]") return [closeButtonA, closeButtonB];
     return [];
   };
@@ -130,8 +154,8 @@ function mountPicker({ requiresReplacement = true } = {}) {
   vm.runInNewContext(pickerSource, { document, window });
   return {
     document, window, opener, dialog, form, options, review, reviewTitle, reviewButton,
-    backButton, confirmButton, replacementField, replacementSelect, radio,
-    candidateA, candidateB, closeButtonA, closeButtonB,
+    backButton, confirmButton, replacementField, replacementSelect, note, radio,
+    alternateRadio, candidateA, candidateB, closeButtonA, closeButtonB,
   };
 }
 
@@ -206,4 +230,54 @@ test("successful equipment result receives focus once after direct or partial na
   ui.window.initializeEquipmentPicker(root);
   ui.window.initializeEquipmentPicker(root);
   assert.equal(focusCount, 1);
+});
+
+test("uncertain equipment recovery link survives selection changes and closing/reopening the picker", () => {
+  const ui = mountPicker();
+  const lockFunction = mainSource.match(/^function lockEquipmentPickerUntilReload\([\s\S]*?^\}/m)?.[0];
+  assert.ok(lockFunction, "main.js recovery lock helper is present");
+
+  ui.opener.dispatch("click");
+  ui.reviewButton.dispatch("click");
+  ui.replacementSelect.value = "12";
+  ui.replacementSelect.dispatch("change");
+  const firstSubmit = ui.form.dispatch("submit", { submitter: ui.confirmButton });
+  assert.equal(firstSubmit.defaultPrevented, false);
+  assert.equal(ui.confirmButton.disabled, true);
+
+  const recoveryContext = vm.createContext({
+    URL,
+    window: { location: { origin: "http://localhost" } },
+    document: ui.document,
+  });
+  vm.runInContext(lockFunction, recoveryContext, { filename: "equipment-lock.js" });
+  recoveryContext.lockEquipmentPickerUntilReload(ui.form, "http://localhost/mercenaries/77");
+  const recoveryLink = ui.note.querySelector("a[href]");
+  assert.ok(recoveryLink);
+  assert.equal(ui.form.dataset.equipmentSyncRequired, "true");
+  assert.equal(recoveryLink.href, "http://localhost/mercenaries/77?equipment_sync=1");
+
+  ui.radio.checked = false;
+  ui.alternateRadio.checked = true;
+  ui.alternateRadio.dispatch("change");
+  assert.equal(ui.note.hidden, false);
+  assert.equal(ui.note.getAttribute("role"), "alert");
+  assert.equal(ui.note.querySelector("a[href]"), recoveryLink);
+  assert.equal(ui.confirmButton.disabled, true);
+  assert.equal(ui.confirmButton.textContent, "Atualize o estado antes de confirmar");
+  assert.equal(ui.form.dispatch("submit", { submitter: ui.confirmButton }).defaultPrevented, true);
+
+  ui.closeButtonA.dispatch("click");
+  assert.equal(ui.dialog.open, false);
+  assert.equal(ui.document.activeElement, ui.opener);
+  ui.opener.dispatch("click");
+  assert.equal(ui.dialog.open, true);
+  assert.equal(ui.document.activeElement, ui.alternateRadio);
+  assert.equal(ui.note.hidden, false);
+  assert.equal(ui.note.querySelector("a[href]"), recoveryLink);
+  assert.equal(ui.confirmButton.disabled, true);
+  assert.equal(ui.confirmButton.textContent, "Atualize o estado antes de confirmar");
+
+  recoveryLink.focus();
+  assert.equal(ui.document.activeElement, recoveryLink);
 });
