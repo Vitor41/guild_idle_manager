@@ -32,6 +32,11 @@ def _guide_context(request: Request, db, current_user):
     if guild is None:
         return None
     portal_rules = get_portal_spawn_rules(CURRENT_PORTAL_SPAWN_RULES_VERSION)
+    example_failures = min(3, portal_rules.max_stack())
+    example_base_after_failures = min(
+        portal_rules.base_chance_pp + example_failures * portal_rules.failure_increment_pp,
+        portal_rules.base_chance_cap_pp,
+    )
     return {
         "current_user": current_user, "guild": guild, "resources": resources,
         "idle_rate": get_passive_gold_rate(db, guild),
@@ -56,6 +61,11 @@ def _guide_context(request: Request, db, current_user):
             "cooldown_hours": portal_rules.cooldown_hours,
             "entry_window_hours": portal_rules.entry_window_hours,
             "total_chance_cap_pp": portal_rules.base_chance_cap_pp + portal_rules.explorer_bonus_cap_pp,
+            "example_failure_count": example_failures,
+            "example_total_chance_pp": min(
+                example_base_after_failures + portal_rules.explorer_bonus_cap_pp,
+                portal_rules.base_chance_cap_pp + portal_rules.explorer_bonus_cap_pp,
+            ),
         },
     }
 

@@ -158,6 +158,9 @@ class GuideRouteTests(unittest.TestCase):
         markdown = markdown_response.body.decode("utf-8")
         guide_response = game_guide(self._request("/guide"), self.db, self.user)
         guide_html = guide_response.body.decode("utf-8")
+        portal_example = "8% + 3 falhas × 1 p.p. + 5 p.p. = 16%"
+        self.assertIn(portal_example, guide_html)
+        self.assertIn(portal_example, markdown)
         self.assertIn("chance é configurada por entrada e só é rolada após o sucesso da atividade", guide_html)
         self.assertIn("faixas de raridade exclusivas em uma única rolagem", guide_html)
         self.assertIn("Vigília regional, portais e rebeliões", markdown)

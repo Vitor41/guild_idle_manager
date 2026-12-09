@@ -11,6 +11,8 @@ const beginNavigationFunction = main.match(/^function beginGameNavigation\([\s\S
 const currentNavigationFunction = main.match(/^function isCurrentGameNavigation\([\s\S]*?^\}/m)?.[0];
 const replaceFunction = main.match(/^function replaceGameContent\([\s\S]*?^\}(?=\r?\n\r?\nfunction regionalNoticeMatches)/m)?.[0];
 const noticeSyncFunction = main.match(/^function syncRegionalEventNoticeDialogs\([\s\S]*?^\}/m)?.[0];
+const equipmentRecoveryFunction = main.match(/^async function fetchEquipmentStateAfterUncertainAction\([\s\S]*?^\}/m)?.[0];
+const equipmentLockFunction = main.match(/^function lockEquipmentPickerUntilReload\([\s\S]*?^\}/m)?.[0];
 const clickStart = main.indexOf('document.addEventListener("click", async (event) => {');
 const clickEnd = main.indexOf("\n});", clickStart) + 4;
 const submitStart = main.indexOf('document.addEventListener("submit", async (event) => {');
@@ -23,6 +25,8 @@ assert.ok(beginNavigationFunction, "navigation start helper is present");
 assert.ok(currentNavigationFunction, "navigation freshness guard is present");
 assert.ok(replaceFunction, "partial page replacement function is present");
 assert.ok(noticeSyncFunction, "regional notice synchronization is present");
+assert.ok(equipmentRecoveryFunction, "uncertain equipment POSTs re-read authoritative state");
+assert.ok(equipmentLockFunction, "equipment confirmation stays locked if revalidation fails");
 assert.ok(clickStart >= 0 && clickEnd > clickStart, "async navigation click handler is present");
 assert.ok(submitStart >= 0 && submitEnd > submitStart, "async form submission handler is present");
 const clickHandler = main.slice(clickStart, clickEnd);
@@ -255,7 +259,7 @@ function createNavigationHarness(fetchImplementation) {
     syncRegionalEventNoticeDialogs() {},
   });
   vm.runInContext(
-    `${navigationRevisionDeclaration}\n${beginNavigationFunction}\n${currentNavigationFunction}\n${fragmentHelper}\n${sidebarSyncFunction}\n${replaceFunction}\n${clickHandler}\n${submitHandler}`,
+    `${navigationRevisionDeclaration}\n${beginNavigationFunction}\n${currentNavigationFunction}\n${fragmentHelper}\n${sidebarSyncFunction}\n${replaceFunction}\n${equipmentRecoveryFunction}\n${equipmentLockFunction}\n${clickHandler}\n${submitHandler}`,
     context,
     { filename: "main-navigation-race.js" },
   );
@@ -281,10 +285,10 @@ function createNavigationHarness(fetchImplementation) {
     };
     return clickHandlerCallback(event);
   };
-  const submit = (form) => {
+  const submit = (form, submitter = null) => {
     const event = {
       target: form,
-      submitter: null,
+      submitter,
       defaultPrevented: false,
       preventDefault() { this.defaultPrevented = true; },
     };
@@ -294,6 +298,12 @@ function createNavigationHarness(fetchImplementation) {
     click,
     submit,
     document,
+    setLocation(url) {
+      const parsed = new URL(url);
+      window.location.href = parsed.href;
+      window.location.pathname = parsed.pathname;
+      document.body.dataset.route = parsed.pathname;
+    },
     get currentMain() { return currentMain; },
     replaceRoot(root) { currentMain = root; },
     historyCalls,
@@ -410,6 +420,75 @@ test("a gameplay POST is still sent while a later page navigation owns the visib
   assert.equal(harness.document.title, "Eventos regionais");
   assert.equal(harness.currentMain.innerHTML, "central html");
   assert.deepEqual(harness.historyCalls, ["/regional/events?afterAction=1"]);
+});
+
+test("an uncertain equipment POST refreshes authoritative state without repeating the mutation", async () => {
+  for (const outcome of ["applied", "not-applied"]) {
+    const requests = [];
+    const authoritativeHtml = `equipment state ${outcome}`;
+    const harness = createNavigationHarness(async (url, options = {}) => {
+      const method = options.method || "GET";
+      requests.push({ url: String(url), method, body: options.body });
+      if (method === "POST") throw new TypeError("simulated lost equipment response");
+      return { ok: true, url: String(url), text: async () => authoritativeHtml };
+    });
+    const form = new NavigationTestForm();
+    harness.setLocation("http://localhost/mercenaries/77");
+    form.action = "/mercenaries/77/equip";
+    form.dataset.revalidateOnError = "equipment";
+    form.fields = [["item_instance_id", "44"]];
+
+    await harness.submit(form);
+
+    assert.deepEqual(requests.map((request) => request.method), ["POST", "GET"]);
+    assert.equal(requests[0].url, "http://localhost/mercenaries/77/equip");
+    assert.match(String(requests[0].body), /item_instance_id=44/);
+    const refreshUrl = new URL(requests[1].url);
+    assert.equal(refreshUrl.pathname, "/mercenaries/77");
+    assert.equal(refreshUrl.searchParams.get("equipment_sync"), "1");
+    assert.equal(harness.currentMain.innerHTML, authoritativeHtml);
+    assert.deepEqual(harness.historyCalls, ["/mercenaries/77?equipment_sync=1"]);
+    assert.equal(harness.locationAssignCalls.length, 0);
+  }
+});
+
+test("failed equipment revalidation leaves confirmation blocked but keeps the modal dismissible", () => {
+  const attributes = new Map();
+  const confirm = { disabled: false, textContent: "Equipar" };
+  const note = {
+    hidden: true,
+    attributes: new Map(),
+    children: [],
+    setAttribute(name, value) { this.attributes.set(name, value); },
+    replaceChildren(...children) { this.children = children; },
+    focus(options) { this.focusOptions = options; },
+  };
+  const form = {
+    removeAttribute(name) { attributes.delete(name); },
+    querySelector(selector) {
+      return selector === "[data-equipment-picker-confirm]" ? confirm
+        : selector === "[data-equipment-picker-note]" ? note : null;
+    },
+  };
+  const context = vm.createContext({
+    URL,
+    window: { location: { origin: "http://localhost" } },
+    document: {
+      createElement(tagName) { return { tagName: tagName.toUpperCase() }; },
+      createTextNode(textContent) { return { textContent }; },
+    },
+  });
+  vm.runInContext(equipmentLockFunction, context, { filename: "equipment-lock.js" });
+
+  context.lockEquipmentPickerUntilReload(form, "http://localhost/mercenaries/77");
+
+  assert.equal(confirm.disabled, true);
+  assert.match(confirm.textContent, /Atualize o estado/);
+  assert.equal(note.hidden, false);
+  assert.equal(note.attributes.get("role"), "alert");
+  assert.equal(note.focusOptions.preventScroll, true);
+  assert.equal(note.children[1].href, "http://localhost/mercenaries/77?equipment_sync=1");
+  assert.equal(note.children[1].textContent, "Recarregar estado");
 });
 
 test("async navigation marks Events active separately from the Vigília", () => {

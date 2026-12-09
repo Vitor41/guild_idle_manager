@@ -11,6 +11,7 @@ class DesktopHttpSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             script = r'''
 import gc, http.client, json, logging, os, re, socket, sqlite3, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -534,6 +535,12 @@ with tempfile.TemporaryDirectory() as data_dir:
             restored_picker_page,
         )
         assert restored_item_radio and b" checked" in restored_item_radio.group(0)
+        unapplied_sync_status, _unapplied_sync_location, unapplied_sync_page = request(
+            f"/mercenaries/{equipment_route_mercenary_id}?equipment_sync=1"
+        )
+        assert unapplied_sync_status == 200
+        assert b"Confira os itens dispon\xc3\xadveis e os espa\xc3\xa7os" in unapplied_sync_page
+        assert b'id="equipment-choice-' + str(equipment_route_free_item_id).encode("ascii") + b'"' in unapplied_sync_page
         with SessionLocal() as db:
             assert db.get(GuildItemInstance, equipment_route_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
@@ -621,7 +628,9 @@ with tempfile.TemporaryDirectory() as data_dir:
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
             assert db.get(GuildItemInstance, equipment_route_free_item_id).equipped_to_mercenary_id is None
 
-        success_status, success_location, _success_body = request(
+        # Deliberately discard the successful response to model a connection
+        # loss after commit; the client must re-read state instead of retrying.
+        request(
             equipment_route,
             method="POST",
             body=(
@@ -629,10 +638,13 @@ with tempfile.TemporaryDirectory() as data_dir:
                 f"&replacement_item_instance_id={equipment_route_equipped_item_id}"
             ),
         )
-        assert success_status == 303
-        assert urlsplit(success_location).path == f"/mercenaries/{equipment_route_mercenary_id}"
-        assert "error=" not in success_location
-        assert b'data-equipment-action-result' in request(success_location)[2]
+        applied_sync_status, _applied_sync_location, applied_sync_page = request(
+            f"/mercenaries/{equipment_route_mercenary_id}?equipment_sync=1"
+        )
+        assert applied_sync_status == 200
+        assert b'data-equipment-action-result' in applied_sync_page
+        assert b"Confira os itens dispon\xc3\xadveis e os espa\xc3\xa7os" in applied_sync_page
+        assert b'id="equipment-choice-' + str(equipment_route_free_item_id).encode("ascii") + b'"' not in applied_sync_page
         with SessionLocal() as db:
             assert db.get(GuildItemInstance, equipment_route_equipped_item_id).equipped_to_mercenary_id is None
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
@@ -2393,6 +2405,42 @@ with tempfile.TemporaryDirectory() as data_dir:
         assert regional_macro_status == 200 and macro_class_icon_url.encode("utf-8") in regional_macro_body, (
             regional_macro_status, macro_class_icon_url,
         )
+
+        # Use a separate disposable profile at the end so the first regional
+        # page cannot change cycle timing or fixtures in the main smoke save.
+        close_campaign(app, saves, guard)
+        first_page_campaign = saves.create_campaign("Smoke primeira abertura", "Guilda primeira abertura")
+        open_campaign(app, saves, guard, first_page_campaign.campaign_id)
+        with SessionLocal() as db:
+            first_page_metadata = db.get(CampaignMetadata, first_page_campaign.campaign_id)
+            first_page_guild = db.query(Guild).filter_by(
+                campaign_id=first_page_campaign.campaign_id,
+            ).one()
+            # Materialize unrelated regional bootstrap state first, so this
+            # concurrency case isolates guild_buildings rather than racing a
+            # second first-use table at the same time.
+            ensure_campaign_world(db, first_page_metadata, first_page_guild)
+            from app.services.regional_cycle_service import advance_regional_world
+            advance_regional_world(db, first_page_metadata, first_page_guild)
+            db.commit()
+            assert db.query(GuildBuilding).filter_by(guild_id=first_page_guild.id).count() == 0
+        first_page_paths = ("/market", "/docks", "/buildings", "/regional")
+        first_page_barrier = threading.Barrier(len(first_page_paths))
+        def first_page_request(path):
+            first_page_barrier.wait(timeout=15)
+            return path, *request(path)
+        with ThreadPoolExecutor(max_workers=len(first_page_paths)) as pool:
+            first_page_results = list(pool.map(first_page_request, first_page_paths))
+        first_page_failures = [
+            (path, status, location, body[:500])
+            for path, status, location, body in first_page_results
+            if status != 200
+        ]
+        assert not first_page_failures, f"simultaneous first GETs must seed buildings once: {first_page_failures!r}"
+        with SessionLocal() as db:
+            building_count = db.query(GuildBuilding).filter_by(guild_id=first_page_guild.id).count()
+            template_count = db.query(BuildingTemplate).filter_by(is_active=True).count()
+            assert building_count == template_count, (building_count, template_count)
     finally:
         from app.desktop.lifecycle import close_campaign
         close_campaign(app, saves, guard)
@@ -2420,7 +2468,7 @@ with tempfile.TemporaryDirectory() as data_dir:
                 check=False,
             )
         lines = (result.stdout + result.stderr).splitlines()
-        diagnostic = "\n".join(line[:600] for line in lines[-60:])
+        diagnostic = "\n".join(line[:600] for line in lines[-120:])
         self.assertEqual(result.returncode, 0, diagnostic)
 
 

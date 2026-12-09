@@ -29,7 +29,7 @@
       </div>
     </header>
 
-    {% if message == "Equipamento equipado." %}<p class="success-message equipment-action-result" role="status" tabindex="-1" data-equipment-action-result>{{ message }}</p>{% elif message %}<p class="success-message">{{ message }}</p>{% endif %}
+    {% if message == "Equipamento equipado." or equipment_state_synced %}<p class="success-message equipment-action-result" role="status" tabindex="-1" data-equipment-action-result>{{ message }}</p>{% elif message %}<p class="success-message">{{ message }}</p>{% endif %}
     {% if error %}<p class="error-message" role="alert">{{ error }}{% if diagnostic_id %} Referência de diagnóstico: {{ diagnostic_id }}. Log: %LOCALAPPDATA%\GuildIdleManager\logs\gameplay-actions.log{% endif %}</p>{% endif %}
 
     <div class="dashboard-grid">
@@ -185,7 +185,7 @@
       {% elif available_equipment %}
         <button type="button" class="secondary-button equipment-picker-open" data-equipment-picker-open aria-haspopup="dialog" aria-controls="equipment-picker-{{ mercenary.id }}">Escolher equipamento</button>
         <dialog class="equipment-picker-dialog" id="equipment-picker-{{ mercenary.id }}" aria-labelledby="equipment-picker-title-{{ mercenary.id }}" data-equipment-picker>
-          <form id="equipment-picker-form-{{ mercenary.id }}" class="equipment-picker__form" method="post" action="/mercenaries/{{ mercenary.id }}/equip" data-equipment-picker-form data-equipment-swap>
+          <form id="equipment-picker-form-{{ mercenary.id }}" class="equipment-picker__form" method="post" action="/mercenaries/{{ mercenary.id }}/equip" data-equipment-picker-form data-equipment-swap data-revalidate-on-error="equipment">
             <header class="equipment-picker__header">
               <div><p class="eyebrow">Equipar item</p><h2 id="equipment-picker-title-{{ mercenary.id }}" tabindex="-1">{{ mercenary.name }}</h2><p>{{ mercenary.class_label }} · nível {{ mercenary.level }} · classe e nível validados ao enviar</p></div>
               <button class="secondary-button equipment-picker__close" type="button" aria-label="Fechar seleção de equipamento" data-equipment-picker-close>×</button>

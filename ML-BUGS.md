@@ -11,7 +11,7 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 - **Publicação histórica:** `DEV-v0.9.0` foi publicada pelo PR #20; o workflow `42892585858` concluiu verde e a suíte ampla daquela integração passou com 364 testes e 4 skips.
 - O registro começou com 11 anotações em 2026-11-01 e foi ampliado desde então.
 - 64 melhorias registradas: `ML-001` a `ML-064`.
-- 14 bugs registrados: `BUG-001` a `BUG-014`.
+- 15 bugs registrados: `BUG-001` a `BUG-015`.
 - O lote inicial de 12 correções foi implementado no ramo `fix/ml-bugs-followup`; a validação automatizada daquele lote consta nas respectivas evidências abaixo.
 - A existência de instalador e assinatura confirma a publicação; não equivale ao aceite visual do usuário no aplicativo instalado.
 
@@ -217,6 +217,8 @@ Escopo registrado em 2026-12-09. ML-058–063 estão implementadas e testadas no
 **Resultado da investigação Taverna:** não foi reproduzido reset. Em campanha descartável, o vencimento persistido continuou em T+12 h depois de 8 h fora e de duas reaberturas; restavam 4 h e a próxima rolagem ocorreu apenas no vencimento. A Vigília avançou em ciclos independentes de 6 h e o limite offline permaneceu em 8 h. Não foi aberto BUG.
 
 **Validação local do candidato:** 84 testes Node, 69 testes Python focados de domínio, 62 contratos visuais/rotas/Taverna e 1 smoke HTTP descartável passaram, sem skips. O relatório de critérios, comandos e limites foi encaminhado para revisão CR/DA; a inspeção visual coordenada continua pendente. Nenhuma alteração de save real, pacote ou instalação foi feita.
+
+**Retestes após a triagem CR/DA:** `python -B -m unittest tests.test_guide_routes tests.test_dev012_tavern_cooldown tests.test_dev012_building_get_race` passou 11/11; o smoke HTTP completo `tests.test_desktop_http_smoke` passou 1/1 com campanha descartável e allowlist local de dependências; `node --test tests/js/regional-navigation.test.mjs tests/frontend/equipment-picker.test.js` passou 14/14, sem skips. `git diff --check` passou. Isso é evidência focal adicional ao candidato, não aprovação CR/DA do lote inteiro.
 
 ## Bugs / Inconsistências
 
@@ -751,6 +753,14 @@ Escopo registrado em 2026-12-09. ML-058–063 estão implementadas e testadas no
 - **Diagnóstico provável:** o histórico é global à campanha e inclui eventos ativos, enquanto os cartões de participação e a rota de entrada aceitam apenas portais da região natal. A regra atual permite acesso a outras regiões apenas durante rebeliões. Portanto, um portal externo pode estar corretamente inacessível, mas sua apresentação como “Aberto” sem explicar o limite é enganosa. Se o portal for da região natal, a ausência do formulário é uma falha funcional a investigar.
 - **Correção esperada:** separar eventos participáveis do histórico; mostrar CTA **Enviar equipe** para portal ativo elegível da região natal; para portal externo, declarar que não é acessível fora de uma rebelião e não apresentá-lo como oportunidade disponível. Em bloqueios na região natal, informar prazo, entrada já usada, template ausente ou outro motivo concreto.
 - **Aceite:** reproduzir em cópia descartável um portal natal elegível e um portal externo; confirmar CTA e início bem-sucedido no primeiro e mensagem inequívoca no segundo; cobrir rota direta para portal externo, expirado e já utilizado; revisão do CR.
+
+### BUG-015 — GETs concorrentes podem duplicar construções na primeira abertura da campanha
+
+- **Origem:** validação DA em perfil descartável, durante as primeiras requisições paralelas a `/market`, `/docks`, `/buildings` e `/regional`.
+- **Evidência:** reproduzido antes da correção no candidato `4ec943189ea05eba02e9a3e0387c3fc921b94391` (e causa preexistente confirmada pelo CR no pai `75bdcaa`): duas sessões SQLite em disco observam a construção ausente e tentam inserir o mesmo par guilda/template; a restrição única em `guild_buildings` rejeita uma delas e `/buildings` retorna HTTP 500. Uma repetição sequencial retorna HTTP 200. O cenário foi isolado das demais gravações do mundo regional.
+- **Correção em revisão:** `ensure_guild_buildings` primeiro verifica os templates ativos e as construções existentes; em campanhas inicializadas, retorna pela leitura sem abrir uma escrita SQLite. Quando faltam linhas, o SQLite recebe uma inserção atômica idempotente, ignorando somente conflito da chave única guilda/template. A confirmação continua condicionada à criação de linhas, como no contrato anterior: não há commit antecipado; falhas não relacionadas propagam e a sessão permanece passível de rollback. Chamadores devem invocar o helper no limite de bootstrap/contexto, não dentro de uma transação de negócio maior.
+- **Regressões:** `tests.test_dev012_building_get_race` disputa a inicialização com duas sessões de um banco SQLite em disco e verifica uma linha por par, uso posterior das sessões, isolamento entre guildas, preservação de ID/nível e commit de alteração já flushada. `tests.test_desktop_http_smoke` envia os quatro GETs em paralelo num perfil descartável recém-provisionado e exige HTTP 200 e contagem única.
+- **Status:** correção e regressões locais no candidato DEV 0.12, aguardando revisão CR; nenhum perfil ou save real foi usado.
 
 ## Validação desta rodada
 

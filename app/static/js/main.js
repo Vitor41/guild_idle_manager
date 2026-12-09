@@ -1355,6 +1355,52 @@ async function fetchTavernStateAfterUncertainAction(previousUrl) {
   }
 }
 
+async function fetchEquipmentStateAfterUncertainAction(previousUrl) {
+  const refreshUrl = new URL(previousUrl, window.location.origin);
+  refreshUrl.searchParams.set("equipment_sync", "1");
+  try {
+    const refreshed = await fetch(refreshUrl, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Accept": "text/html", "X-Requested-With": "fetch" },
+    });
+    if (!refreshed.ok) return null;
+    return {
+      html: await refreshed.text(),
+      url: refreshed.url || refreshUrl.href,
+    };
+  } catch (_refreshError) {
+    return null;
+  }
+}
+
+function lockEquipmentPickerUntilReload(form, previousUrl) {
+  const confirmButton = form.querySelector("[data-equipment-picker-confirm]");
+  if (confirmButton) {
+    confirmButton.disabled = true;
+    confirmButton.textContent = "Atualize o estado antes de confirmar";
+  }
+  form.removeAttribute("aria-busy");
+  const note = form.querySelector("[data-equipment-picker-note]");
+  if (!note) return;
+  const refreshUrl = new URL(previousUrl, window.location.origin);
+  refreshUrl.searchParams.set("equipment_sync", "1");
+  const reloadLink = document.createElement("a");
+  reloadLink.href = refreshUrl.href;
+  reloadLink.textContent = "Recarregar estado";
+  reloadLink.className = "button-link secondary";
+  note.hidden = false;
+  note.setAttribute("role", "alert");
+  note.setAttribute("aria-live", "assertive");
+  note.setAttribute("tabindex", "-1");
+  note.replaceChildren(
+    document.createTextNode("Não foi possível confirmar o resultado. Nenhum novo envio será feito até consultar os espaços e o inventário. "),
+    reloadLink,
+  );
+  note.focus?.({ preventScroll: true });
+}
+
 function lockTavernActionsUntilReload(form, submitter, previousUrl) {
   document.querySelectorAll("[data-tavern-candidate-price-mutation] button[type='submit']")
     .forEach((button) => { button.disabled = true; });
@@ -1467,13 +1513,32 @@ document.addEventListener("submit", async (event) => {
     replaceGameContent(html, responseUrl, previousPath, scrollPosition, response.ok, formState);
   } catch (error) {
     if (!isCurrentGameNavigation(navigation)) return;
-    form.removeAttribute("aria-busy");
+    const needsEquipmentRevalidation = form.dataset.revalidateOnError === "equipment";
     const needsTavernRevalidation = form.dataset.revalidateOnError === "true";
-    if (submitter && !needsTavernRevalidation) {
+    if (submitter && !needsTavernRevalidation && !needsEquipmentRevalidation) {
       submitter.disabled = false;
       submitter.classList.remove("is-loading");
       if (originalSubmitterText !== null) submitter.textContent = originalSubmitterText;
     }
+    if (needsEquipmentRevalidation) {
+      const refreshed = await fetchEquipmentStateAfterUncertainAction(previousUrl);
+      if (!isCurrentGameNavigation(navigation)) return;
+      if (refreshed) {
+        replaceGameContent(
+          refreshed.html,
+          refreshed.url,
+          previousPath,
+          scrollPosition,
+          true,
+          null,
+        );
+      } else {
+        window.reportGameplayClientFailure?.(getFormSubmitAction(form, submitter), diagnosticId);
+        lockEquipmentPickerUntilReload(form, previousUrl);
+      }
+      return;
+    }
+    form.removeAttribute("aria-busy");
     if (needsTavernRevalidation) {
       const refreshed = await fetchTavernStateAfterUncertainAction(previousUrl);
       if (!isCurrentGameNavigation(navigation)) return;

@@ -166,6 +166,11 @@ def mercenary_detail(
         request.query_params.get("selected_equipment") if request.query_params.get("error") else None,
         request.query_params.get("replacement_equipment") if request.query_params.get("error") else None,
     )
+    equipment_state_synced = request.query_params.get("equipment_sync") == "1"
+    message = (
+        "O estado do equipamento foi atualizado. Confira os itens disponíveis e os espaços antes de confirmar novamente."
+        if equipment_state_synced else request.query_params.get("message")
+    )
     return templates.TemplateResponse(
         request=request,
         name="mercenaries/detail.html",
@@ -174,7 +179,8 @@ def mercenary_detail(
             "guild": guild,
             "resources": resources,
             "error": request.query_params.get("error"),
-            "message": request.query_params.get("message"),
+            "message": message,
+            "equipment_state_synced": equipment_state_synced,
             "diagnostic_id": _safe_query_diagnostic_id(request),
             "selected_equipment_item_id": selection[0],
             "selected_replacement_item_id": selection[1],
