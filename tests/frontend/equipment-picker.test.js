@@ -71,6 +71,7 @@ function mountPicker({ requiresReplacement = true } = {}) {
   dialog.showModal = function showModal() { this.open = true; this.showCount = (this.showCount || 0) + 1; };
   dialog.close = function close() { this.open = false; this.dispatch("close"); };
   const form = makeElement("form");
+  const pickerBody = makeElement("picker-body");
   const options = makeElement("options");
   const review = makeElement("review");
   const reviewTitle = makeElement("review-title");
@@ -85,6 +86,8 @@ function mountPicker({ requiresReplacement = true } = {}) {
   const autoReplacement = makeElement("auto-replacement");
   const oldItemOutput = makeElement("old-item-output");
   const note = makeElement("note");
+  [pickerBody].forEach((element) => { element.parentElement = dialog; });
+  [options, review, note].forEach((element) => { element.parentElement = pickerBody; });
   const radio = makeElement("radio");
   radio.value = "44";
   radio.checked = true;
@@ -154,8 +157,15 @@ function mountPicker({ requiresReplacement = true } = {}) {
   vm.runInNewContext(pickerSource, { document, window });
   return {
     document, window, opener, dialog, form, options, review, reviewTitle, reviewButton,
-    backButton, confirmButton, replacementField, replacementSelect, note, radio,
+    pickerBody, backButton, confirmButton, replacementField, replacementSelect, note, radio,
     alternateRadio, candidateA, candidateB, closeButtonA, closeButtonB,
+    isVisible(element) {
+      if (!dialog.open) return false;
+      for (let current = element; current; current = current.parentElement) {
+        if (current.hidden) return false;
+      }
+      return true;
+    },
   };
 }
 
@@ -254,8 +264,14 @@ test("uncertain equipment recovery link survives selection changes and closing/r
   recoveryContext.lockEquipmentPickerUntilReload(ui.form, "http://localhost/mercenaries/77");
   const recoveryLink = ui.note.querySelector("a[href]");
   assert.ok(recoveryLink);
+  assert.equal(ui.note.parentElement, ui.pickerBody);
   assert.equal(ui.form.dataset.equipmentSyncRequired, "true");
   assert.equal(recoveryLink.href, "http://localhost/mercenaries/77?equipment_sync=1");
+  assert.equal(ui.isVisible(ui.note), true);
+
+  ui.backButton.dispatch("click");
+  assert.equal(ui.review.hidden, true);
+  assert.equal(ui.isVisible(ui.note), true);
 
   ui.radio.checked = false;
   ui.alternateRadio.checked = true;
@@ -263,9 +279,14 @@ test("uncertain equipment recovery link survives selection changes and closing/r
   assert.equal(ui.note.hidden, false);
   assert.equal(ui.note.getAttribute("role"), "alert");
   assert.equal(ui.note.querySelector("a[href]"), recoveryLink);
+  assert.equal(ui.isVisible(ui.note), true);
   assert.equal(ui.confirmButton.disabled, true);
   assert.equal(ui.confirmButton.textContent, "Atualize o estado antes de confirmar");
   assert.equal(ui.form.dispatch("submit", { submitter: ui.confirmButton }).defaultPrevented, true);
+
+  ui.reviewButton.dispatch("click");
+  assert.equal(ui.review.hidden, false);
+  assert.equal(ui.isVisible(ui.note), true);
 
   ui.closeButtonA.dispatch("click");
   assert.equal(ui.dialog.open, false);
@@ -273,7 +294,7 @@ test("uncertain equipment recovery link survives selection changes and closing/r
   ui.opener.dispatch("click");
   assert.equal(ui.dialog.open, true);
   assert.equal(ui.document.activeElement, ui.alternateRadio);
-  assert.equal(ui.note.hidden, false);
+  assert.equal(ui.isVisible(ui.note), true);
   assert.equal(ui.note.querySelector("a[href]"), recoveryLink);
   assert.equal(ui.confirmButton.disabled, true);
   assert.equal(ui.confirmButton.textContent, "Atualize o estado antes de confirmar");

@@ -217,8 +217,8 @@
                     {% for item in equipment_replacement_candidates %}<option value="{{ item.id }}" data-slot="{{ item.replacement_slot }}"{% if item.id == selected_replacement_item_id %} selected{% endif %}>{{ item.slot_label }} · {{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %} · instância #{{ item.id }}</option>{% endfor %}
                   </select>
                 </label>
-                <p class="note" data-equipment-picker-note hidden></p>
               </section>
+              <p class="note" data-equipment-picker-note hidden></p>
             </div>
             <footer class="equipment-picker__actions">
               <button type="button" class="secondary-button" data-equipment-picker-close>Fechar</button>

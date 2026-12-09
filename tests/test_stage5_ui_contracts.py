@@ -235,7 +235,7 @@ class Stage5UiContractTests(unittest.TestCase):
         self.assertNotIn('form.submit()', submit_catch)
         self.assertRegex(base, r"main\.css.*?\?v=20\d{6}-\d+")
         self.assertRegex(base, r"/js/main\.js.*?\?v=20261209-4")
-        self.assertIn("/js/equipment-details.js') }}?v=20261209-4", base)
+        self.assertIn("/js/equipment-details.js') }}?v=20261209-5", base)
 
     def test_gathering_assignment_feedback_and_accessible_offline_and_class_guides(self):
         gathering = self.read("app/templates/gathering/index.html")

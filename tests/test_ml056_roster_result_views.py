@@ -45,6 +45,7 @@ class ML056RosterResultViewTests(unittest.TestCase):
         main_css = (ROOT / "app/static/css/main.css").read_text(encoding="utf-8")
         desktop_css = (ROOT / "app/static/css/desktop-theme.css").read_text(encoding="utf-8")
         script = (ROOT / "app/static/js/equipment-details.js").read_text(encoding="utf-8")
+        detail_template = (ROOT / "app/templates/mercenaries/detail.html").read_text(encoding="utf-8")
         base_template = (ROOT / "app/templates/base.html").read_text(encoding="utf-8")
 
         self.assertIn(".equipment-details__close { flex: 0 0 40px; width: 40px; min-width: 40px; min-height: 40px !important;", main_css)
@@ -57,7 +58,11 @@ class ML056RosterResultViewTests(unittest.TestCase):
         self.assertIn('panel.style.top = `${top}px`;', script)
         self.assertIn("border-color: #a66f62", desktop_css)
         self.assertIn("outline: 3px solid #f5d798; outline-offset: 3px;", desktop_css)
-        self.assertIn("/js/equipment-details.js') }}?v=20261209-4", base_template)
+        review_start = detail_template.index('data-equipment-picker-review')
+        review_end = detail_template.index('</section>', review_start)
+        recovery_note = detail_template.index('data-equipment-picker-note')
+        self.assertGreater(recovery_note, review_end)
+        self.assertIn("/js/equipment-details.js') }}?v=20261209-5", base_template)
 
     def test_result_history_details_are_collapsed_and_rewards_remain_visible(self):
         env = Environment(loader=FileSystemLoader(ROOT / "app/templates"), autoescape=True)

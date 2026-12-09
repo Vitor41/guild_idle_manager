@@ -202,6 +202,13 @@
         if (actualReviewButton) actualReviewButton.hidden = value;
         if (backButton) backButton.hidden = !value;
         confirmButton.hidden = !value;
+        if (note && form.dataset.equipmentSyncRequired !== "true") {
+          const item = selectedItem();
+          const hasAutoReplacement = Boolean(item?.dataset.autoReplacementItemId);
+          note.hidden = !value || (item?.dataset.replacementRequired !== "true" && !hasAutoReplacement);
+        } else if (note) {
+          note.hidden = false;
+        }
       };
       const updateConfirmState = () => {
         if (form.dataset.equipmentSyncRequired === "true") {
@@ -248,7 +255,7 @@
             // Keep the recovery link visible until the authoritative state is reloaded.
             note.hidden = false;
           } else {
-            note.hidden = !required && !hasAutoReplacement;
+            note.hidden = !reviewing || (!required && !hasAutoReplacement);
             note.textContent = required
               ? "Escolha uma instância ocupada. A troca e a devolução ao inventário acontecem juntas após confirmar."
               : hasAutoReplacement
