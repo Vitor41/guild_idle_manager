@@ -61,6 +61,7 @@ def annotate_prepared_team(
 
     offer.prepared_mercenary_ids = ids
     name_by_id: dict[str, str] = {}
+    rarity_by_id: dict[str, str | None] = {}
     if mercenary_status_by_id is None:
         members = list(db.scalars(select(Mercenary).where(
             Mercenary.guild_id == guild_id,
@@ -68,8 +69,13 @@ def annotate_prepared_team(
         )))
         mercenary_status_by_id = {str(member.id): member.status for member in members}
         name_by_id = {str(member.id): member.name for member in members}
+        rarity_by_id = {str(member.id): member.rarity for member in members}
     offer.unavailable_prepared_mercenaries = [
-        {"id": mercenary_id, "name": name_by_id.get(mercenary_id, "Integrante preparado")}
+        {
+            "id": mercenary_id,
+            "name": name_by_id.get(mercenary_id, "Integrante preparado"),
+            "rarity": rarity_by_id.get(mercenary_id),
+        }
         for mercenary_id in ids
         if mercenary_status_by_id.get(mercenary_id) != "available"
     ]
