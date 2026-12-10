@@ -16,7 +16,21 @@ if ($Uninstall -and $Channel -eq 'stable') {
     $retired = "$target.removing"
     $tools = "$target.tools"
     $retryMarker = Join-Path $tools 'remove-pending.json'
+    $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
     if ((Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $retired)) { throw 'Instalacao e remocao pendente coexistem.' }
+    if (-not (Test-Path -LiteralPath $target -ErrorAction Stop) -and
+        -not (Test-Path -LiteralPath $retired -ErrorAction Stop) -and
+        -not (Test-Path -LiteralPath $retryMarker -ErrorAction Stop)) {
+        if (Test-Path -LiteralPath $uninstallKey -ErrorAction Stop) {
+            $registration = Get-ItemProperty -LiteralPath $uninstallKey
+            if ($registration.InstallLocation -ne $target -or
+                $registration.UninstallString -ne "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Channel stable -Uninstall") {
+                throw 'Registro de desinstalacao divergente.'
+            }
+            Remove-Item -LiteralPath $uninstallKey
+        }
+        return
+    }
     $marker = if (Test-Path -LiteralPath $target) { Join-Path $target '.gim-desktop-install.json' } else { $retryMarker }
     $current = Get-Item -LiteralPath $marker -Force
     while ($current) {
@@ -58,8 +72,8 @@ if ($Uninstall -and $Channel -eq 'stable') {
         $shortcut = Join-Path $desktop 'Guild Idle Manager stable.lnk'
         if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
     }
-    Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
     Remove-Item -LiteralPath $retryMarker
+    if (Test-Path -LiteralPath $uninstallKey -ErrorAction Stop) { Remove-Item -LiteralPath $uninstallKey }
     return
 }
 if (-not (Test-Path -LiteralPath $appVersionFile -PathType Leaf)) {
