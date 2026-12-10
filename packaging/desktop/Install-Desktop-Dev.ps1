@@ -54,18 +54,6 @@ if ($setupResultFile) {
 }
 $source = Join-Path $PSScriptRoot 'GuildIdleManager'
 $extractedBundle = $null
-if (-not (Test-Path -LiteralPath (Join-Path $source 'GuildIdleManager.exe') -PathType Leaf)) {
-    $archive = Join-Path $PSScriptRoot ("GuildIdleManager-$Channel.zip")
-    if (Test-Path -LiteralPath $archive -PathType Leaf) {
-        $extractedBundle = Join-Path $env:TEMP ("GuildIdleManager-$Channel-" + [Guid]::NewGuid().ToString('N'))
-        Expand-Archive -LiteralPath $archive -DestinationPath $extractedBundle
-        $source = Join-Path $extractedBundle 'GuildIdleManager'
-    }
-}
-$exe = Join-Path $source 'GuildIdleManager.exe'
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    throw "Pacote Guild Idle Manager $Channel nao encontrado ao lado deste instalador: $source"
-}
 
 $programs = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs'))
 $target = Join-Path $programs $(if ($Channel -eq 'stable') { 'GuildIdleManagerStable' } else { 'GuildIdleManager' })
@@ -129,6 +117,10 @@ $smokeTempRoot = Join-Path $smokeProfile 'Temp'
 $result = Join-Path $smokeProfile 'campaign-result.txt'
 $backupCreated = $false
 $installCommitted = $false
+$newTargetCreated = $false
+$newUninstallKey = $false
+$newShortcutCreated = $false
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
 function Copy-DirectoryContents([string]$SourceDirectory, [string]$DestinationDirectory) {
     Get-ChildItem -LiteralPath $SourceDirectory -Force | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $DestinationDirectory -Recurse -Force
@@ -139,6 +131,16 @@ function Clear-DirectoryContents([string]$Directory) {
 }
 New-Item -ItemType Directory -Path $programs -Force | Out-Null
 try {
+    if (-not (Test-Path -LiteralPath (Join-Path $source 'GuildIdleManager.exe') -PathType Leaf)) {
+        $archive = Join-Path $PSScriptRoot "GuildIdleManager-$Channel.zip"
+        $extractedBundle = Join-Path $env:TEMP "GuildIdleManager-$Channel-$token"
+        Assert-NoReparsePoint $extractedBundle
+        Expand-Archive -LiteralPath $archive -DestinationPath $extractedBundle
+        $source = Join-Path $extractedBundle 'GuildIdleManager'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $source 'GuildIdleManager.exe') -PathType Leaf)) {
+        throw "Pacote Guild Idle Manager $Channel nao encontrado: $source"
+    }
     New-Item -ItemType Directory -Path $staging | Out-Null
     Assert-NoReparsePoint $staging
     Copy-Item -Path (Join-Path $source '*') -Destination $staging -Recurse -Force
@@ -246,9 +248,11 @@ try {
         Copy-DirectoryContents $staging $target
     } else {
         Move-Item -LiteralPath $staging -Destination $target
+        $newTargetCreated = $true
     }
     if (-not $NoShortcut -and $env:GIM_SETUP_NO_SHORTCUT -ne '1') {
         $shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Guild Idle Manager $Channel.lnk"
+        $newShortcutCreated = -not (Test-Path -LiteralPath $shortcutPath)
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($shortcutPath)
         $shortcut.TargetPath = Join-Path $target 'GuildIdleManager.exe'
@@ -262,7 +266,8 @@ try {
     if ($Channel -eq 'stable') {
         $uninstaller = Join-Path $target 'Uninstall-GuildIdleManager.ps1'
         Copy-Item -LiteralPath $PSCommandPath -Destination $uninstaller -Force
-        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
+        $key = $uninstallKey
+        $newUninstallKey = -not (Test-Path -LiteralPath $key)
         New-Item -Path $key -Force | Out-Null
         Set-ItemProperty -LiteralPath $key -Name DisplayName -Value 'Guild Idle Manager'
         Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value $appVersion
@@ -290,6 +295,18 @@ try {
 
     Write-Output "Instalacao concluida em $target"
 } catch {
+    if (-not $installCommitted -and $Channel -eq 'stable') {
+        if ($newUninstallKey -and (Test-Path -LiteralPath $uninstallKey)) {
+            Remove-Item -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
+        }
+        if ($newShortcutCreated -and (Test-Path -LiteralPath $shortcutPath)) {
+            Remove-Item -LiteralPath $shortcutPath -ErrorAction SilentlyContinue
+        }
+    }
+    if (-not $installCommitted -and $newTargetCreated) {
+        Assert-ManagedInstall $target
+        Remove-Item -LiteralPath $target -Recurse -Force
+    }
     if (-not $installCommitted -and $backupCreated -and (Test-Path -LiteralPath $backup)) {
         try {
             if (Test-Path -LiteralPath $target) { Clear-DirectoryContents $target }
