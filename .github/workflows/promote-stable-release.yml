@@ -1,0 +1,182 @@
+name: Promover DEV assinada para PRD
+
+on:
+  workflow_dispatch:
+    inputs:
+      dev_tag:
+        description: "Tag DEV validada (DEV-vMAJOR.MINOR.PATCH)"
+        required: true
+        type: string
+      approved_commit:
+        description: "SHA integral do commit validado em DEV"
+        required: true
+        type: string
+      publish:
+        description: "Publicar PRD depois das verificacoes (desmarcado: somente gerar artefato)"
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gim-stable-promotion
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: windows-latest
+    environment: release-signing-prd
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+      commit: ${{ steps.source.outputs.commit }}
+      setup_sha256: ${{ steps.sign.outputs.setup_sha256 }}
+      manifest_sha256: ${{ steps.sign.outputs.manifest_sha256 }}
+      signature_sha256: ${{ steps.sign.outputs.signature_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Conferir procedencia DEV
+        id: source
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_TAG: ${{ inputs.dev_tag }}
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:DEV_TAG -cnotmatch '^DEV-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
+              $env:APPROVED_COMMIT -cnotmatch '^[0-9a-f]{40}$') { throw 'Tag DEV ou SHA invalido.' }
+          $release = gh release view $env:DEV_TAG --json tagName,isDraft,isPrerelease | ConvertFrom-Json
+          if ($release.tagName -cne $env:DEV_TAG -or $release.isDraft -or -not $release.isPrerelease) {
+            throw 'A origem deve ser uma pre-release DEV ja publicada.'
+          }
+          $commit = git rev-parse "refs/tags/${env:DEV_TAG}^{commit}"
+          if ($commit -cne $env:APPROVED_COMMIT) { throw 'A tag DEV nao corresponde ao SHA aprovado.' }
+          git merge-base --is-ancestor $commit HEAD
+          git checkout --detach $commit
+          $version = $env:DEV_TAG.Substring(5)
+          if ((Get-Content app/core/version.py -Raw) -cnotmatch ('(?m)^APP_VERSION = "' + [regex]::Escape($version) + '"\r?$')) {
+            throw 'APP_VERSION nao corresponde a DEV selecionada.'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+      - name: Preparar Python e verificar os tres arquivos DEV
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV_TAG: ${{ inputs.dev_tag }}
+          VERSION: ${{ steps.source.outputs.version }}
+          DEV_PUBLIC_KEY: ${{ vars.GIM_RELEASE_PUBLIC_KEY_B64 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          py -3.12 -m venv .venv-desktop
+          .\.venv-desktop\Scripts\python.exe -m pip install -r requirements-desktop-dev.txt
+          $dev = Join-Path $env:RUNNER_TEMP 'gim-promoted-dev'
+          gh release download $env:DEV_TAG -D $dev -p GuildIdleManager-DEV-Setup.exe -p gim-release.json -p gim-release.json.sig
+          .\.venv-desktop\Scripts\python.exe scripts/verify_signed_release.py --setup "$dev/GuildIdleManager-DEV-Setup.exe" --manifest "$dev/gim-release.json" --signature "$dev/gim-release.json.sig" --channel DEV --version $env:VERSION --public-key-base64 $env:DEV_PUBLIC_KEY --minimum-supported-version 0.3.1
+      - name: Gerar Setup PRD com Inno e smokes do payload
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          DEV_PUBLIC_KEY: ${{ vars.GIM_RELEASE_PUBLIC_KEY_B64 }}
+          PRD_PUBLIC_KEY: ${{ vars.GIM_PRD_PUBLIC_KEY_B64 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ([version]$env:VERSION -lt [version]'1.0.1') { throw 'A linha PRD assinada comeca na versao 1.0.1.' }
+          $prdKey = [Convert]::FromBase64String($env:PRD_PUBLIC_KEY)
+          $devKey = [Convert]::FromBase64String($env:DEV_PUBLIC_KEY)
+          if ($prdKey.Length -ne 32 -or [Convert]::ToHexString($prdKey) -ceq [Convert]::ToHexString($devKey)) {
+            throw 'Configure uma chave publica Ed25519 exclusiva para PRD.'
+          }
+          $toolRoot = Join-Path $env:RUNNER_TEMP 'gim-inno-6.7.4'
+          $tool = "$toolRoot.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $tool
+          if ((Get-FileHash -LiteralPath $tool).Hash -cne 'A549929319F9120716677C685535CA4671E4B937B5FDC87E2585F32D8EB30E8C' -or
+              (Get-AuthenticodeSignature -LiteralPath $tool).Status -ne 'Valid') { throw 'Integridade do compilador Inno nao confirmada.' }
+          $compilerSetup = Start-Process -FilePath $tool -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER','/SP-','/NORESTART',('/DIR="' + $toolRoot + '"')) -PassThru -Wait -WindowStyle Hidden
+          $iscc = Join-Path $toolRoot 'ISCC.exe'
+          if ($compilerSetup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            throw 'Falha ao preparar o compilador Inno no runner.'
+          }
+          $out = Join-Path $PWD 'dist/staging/prd'
+          ./scripts/build_desktop_dev.ps1 -Channel stable -GitHubPublicKeyBase64 $env:PRD_PUBLIC_KEY -OutputRoot $out -PayloadOnly
+          $marker = Join-Path $out 'stable-marker.json'
+          [IO.File]::WriteAllText($marker, ('{"product":"org.guildidlemanager.desktop","channel":"stable","version":"' + $env:VERSION + '"}'))
+          $releaseDir = Join-Path $PWD 'dist/prd-release'
+          & $iscc "/DPayloadDir=$out/GuildIdleManager-stable/GuildIdleManager" "/DMarkerFile=$marker" "/DStableVersion=$env:VERSION" "/DCandidateOutput=$releaseDir" packaging/desktop/GuildIdleManagerStable.iss
+          Move-Item -LiteralPath "$releaseDir/GuildIdleManager-$env:VERSION-stable-Setup.exe" -Destination "$releaseDir/GuildIdleManager-stable-Setup.exe"
+      - name: Assinar e verificar manifesto PRD
+        id: sign
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+          DEV_PUBLIC_KEY: ${{ vars.GIM_RELEASE_PUBLIC_KEY_B64 }}
+          PRD_PUBLIC_KEY: ${{ vars.GIM_PRD_PUBLIC_KEY_B64 }}
+          PRD_PRIVATE_KEY: ${{ secrets.GIM_PRD_PRIVATE_KEY_B64 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not $env:PRD_PRIVATE_KEY -or -not $env:PRD_PUBLIC_KEY -or
+              $env:PRD_PUBLIC_KEY.Trim() -ceq $env:DEV_PUBLIC_KEY.Trim()) { throw 'Configure um par de chaves exclusivo para PRD.' }
+          $key = Join-Path $env:RUNNER_TEMP 'gim-prd-private-key.b64'
+          try {
+            [IO.File]::WriteAllText($key, $env:PRD_PRIVATE_KEY.Trim())
+            $out = 'dist/prd-release'
+            $setup = "$out/GuildIdleManager-stable-Setup.exe"
+            .\.venv-desktop\Scripts\python.exe scripts/sign_github_release.py --setup $setup --private-key-file $key --version $env:VERSION --channel stable --minimum-supported-version 1.0.1 --expected-public-key-base64 $env:PRD_PUBLIC_KEY --app-version-file dist/staging/prd/GuildIdleManager-stable/gim-app-version.txt --output-directory $out
+            .\.venv-desktop\Scripts\python.exe scripts/verify_signed_release.py --setup $setup --manifest "$out/gim-release.json" --signature "$out/gim-release.json.sig" --version $env:VERSION --channel stable --minimum-supported-version 1.0.1 --public-key-base64 $env:PRD_PUBLIC_KEY
+            "setup_sha256=$((Get-FileHash -LiteralPath $setup).Hash)" >> $env:GITHUB_OUTPUT
+            "manifest_sha256=$((Get-FileHash -LiteralPath "$out/gim-release.json").Hash)" >> $env:GITHUB_OUTPUT
+            "signature_sha256=$((Get-FileHash -LiteralPath "$out/gim-release.json.sig").Hash)" >> $env:GITHUB_OUTPUT
+          } finally {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gim-prd-${{ steps.source.outputs.version }}
+          path: dist/prd-release/
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    if: inputs.publish
+    runs-on: windows-latest
+    environment: release-publish-prd
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gim-prd-${{ needs.prepare.outputs.version }}
+          path: release
+      - name: Publicar os arquivos assinados de PRD
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          DEV_TAG: ${{ inputs.dev_tag }}
+          SETUP_SHA256: ${{ needs.prepare.outputs.setup_sha256 }}
+          MANIFEST_SHA256: ${{ needs.prepare.outputs.manifest_sha256 }}
+          SIGNATURE_SHA256: ${{ needs.prepare.outputs.signature_sha256 }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $assets = @{
+            'release/GuildIdleManager-stable-Setup.exe' = $env:SETUP_SHA256
+            'release/gim-release.json' = $env:MANIFEST_SHA256
+            'release/gim-release.json.sig' = $env:SIGNATURE_SHA256
+          }
+          foreach ($asset in $assets.Keys) {
+            if ($assets[$asset] -cnotmatch '^[0-9A-F]{64}$' -or
+                (Get-FileHash -LiteralPath $asset).Hash -cne $assets[$asset]) {
+              throw "Artefato diferente do verificado pelo job de assinatura: $asset"
+            }
+          }
+          $tag = "stable-v$env:VERSION"
+          # Create the immutable release reference first; never reuse or move a tag.
+          gh api --method POST "repos/$env:GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:COMMIT" | Out-Null
+          gh release create $tag release/GuildIdleManager-stable-Setup.exe release/gim-release.json release/gim-release.json.sig --verify-tag --title "Guild Idle Manager PRD $env:VERSION" --notes "Distribuicao Windows stable com manifesto Ed25519. Origem validada: $env:DEV_TAG, commit $env:COMMIT. Para ingressar no canal assinado, abra este Setup; as versoes seguintes sao verificadas pelo launcher stable."

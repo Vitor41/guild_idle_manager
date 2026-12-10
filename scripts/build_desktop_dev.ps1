@@ -5,7 +5,8 @@ param(
     [string]$GitHubOwner = 'Vitor41',
     [string]$GitHubRepo = 'guild_idle_manager',
     [string]$GitHubPublicKeyBase64,
-    [string]$PythonPath
+    [string]$PythonPath,
+    [switch]$PayloadOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -186,6 +187,7 @@ $appVersion = $versionMatch.Groups[1].Value
     [System.Text.UTF8Encoding]::new($false)
 )
 Copy-Item -LiteralPath (Join-Path $buildRoot 'GuildIdleManager') -Destination $packageRoot -Recurse
+if ($PayloadOnly) { return }
 Copy-Item -LiteralPath (Join-Path $repo 'packaging\desktop\Install-Desktop-Dev.ps1') -Destination $packageRoot
 Copy-Item -LiteralPath (Join-Path $repo 'docs\DEV_DESKTOP.md') -Destination $packageRoot
 $zipName = "GuildIdleManager-$Channel.zip"
