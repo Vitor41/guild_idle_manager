@@ -17,18 +17,21 @@ if ($Uninstall -and $Channel -eq 'stable') {
     $tools = "$target.tools"
     $retryMarker = Join-Path $tools 'remove-pending.json'
     $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
+    function Test-OwnedStableRegistration {
+        if (-not (Test-Path -LiteralPath $uninstallKey -ErrorAction Stop)) { return $false }
+        $registration = Get-ItemProperty -LiteralPath $uninstallKey
+        if ($registration.InstallLocation -ne $target -or
+            $registration.UninstallString -ne "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Channel stable -Uninstall") {
+            throw 'Registro de desinstalacao divergente.'
+        }
+        return $true
+    }
+    $registered = Test-OwnedStableRegistration
     if ((Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $retired)) { throw 'Instalacao e remocao pendente coexistem.' }
     if (-not (Test-Path -LiteralPath $target -ErrorAction Stop) -and
         -not (Test-Path -LiteralPath $retired -ErrorAction Stop) -and
         -not (Test-Path -LiteralPath $retryMarker -ErrorAction Stop)) {
-        if (Test-Path -LiteralPath $uninstallKey -ErrorAction Stop) {
-            $registration = Get-ItemProperty -LiteralPath $uninstallKey
-            if ($registration.InstallLocation -ne $target -or
-                $registration.UninstallString -ne "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Channel stable -Uninstall") {
-                throw 'Registro de desinstalacao divergente.'
-            }
-            Remove-Item -LiteralPath $uninstallKey
-        }
+        if ($registered) { Remove-Item -LiteralPath $uninstallKey }
         return
     }
     $marker = if (Test-Path -LiteralPath $target) { Join-Path $target '.gim-desktop-install.json' } else { $retryMarker }
@@ -73,7 +76,7 @@ if ($Uninstall -and $Channel -eq 'stable') {
         if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
     }
     Remove-Item -LiteralPath $retryMarker
-    if (Test-Path -LiteralPath $uninstallKey -ErrorAction Stop) { Remove-Item -LiteralPath $uninstallKey }
+    if (Test-OwnedStableRegistration) { Remove-Item -LiteralPath $uninstallKey }
     return
 }
 if (-not (Test-Path -LiteralPath $appVersionFile -PathType Leaf)) {
