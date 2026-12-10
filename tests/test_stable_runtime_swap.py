@@ -1,0 +1,55 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from app.desktop.stable_runtime_swap import StableRuntimeSwap, fingerprint_tree
+
+
+class StableRuntimeSwapTests(TestCase):
+    def test_rollback_after_each_rename_boundary(self):
+        for stop_at in (1, 2, 3):
+            with self.subTest(stop_at=stop_at), TemporaryDirectory() as directory:
+                root = Path(directory)
+                transaction = StableRuntimeSwap(root)
+                transaction.active.mkdir()
+                transaction.next.mkdir()
+                (transaction.active / "old-only").write_text("old")
+                (transaction.next / "new-only").write_text("new")
+                old = fingerprint_tree(transaction.active)
+                new = fingerprint_tree(transaction.next)
+                original = Path.rename
+                calls = 0
+
+                def rename(path, target):
+                    nonlocal calls
+                    calls += 1
+                    if calls == stop_at:
+                        raise OSError("interrupted")
+                    return original(path, target)
+
+                with patch.object(Path, "rename", rename):
+                    if stop_at < 3:
+                        with self.assertRaises(OSError):
+                            transaction.begin(new)
+                    else:
+                        transaction.begin(new)
+                        self.assertFalse((transaction.active / "old-only").exists())
+                StableRuntimeSwap(root).rollback()
+                self.assertEqual(fingerprint_tree(transaction.active), old)
+                self.assertEqual(fingerprint_tree(transaction.next), new)
+                self.assertFalse(transaction.backup.exists())
+                self.assertFalse(transaction.journal.exists())
+
+    def test_divergent_active_tree_is_preserved(self):
+        with TemporaryDirectory() as directory:
+            transaction = StableRuntimeSwap(Path(directory))
+            transaction.active.mkdir()
+            transaction.next.mkdir()
+            (transaction.next / "new").write_text("expected")
+            transaction.begin(fingerprint_tree(transaction.next))
+            (transaction.active / "new").write_text("unexpected")
+            with self.assertRaises(ValueError):
+                transaction.rollback()
+            self.assertEqual((transaction.active / "new").read_text(), "unexpected")
+            self.assertTrue(transaction.backup.is_dir())
