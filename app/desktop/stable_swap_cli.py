@@ -1,6 +1,7 @@
 """Standalone entry point invoked by the signed stable Setup."""
 
 import argparse
+import hashlib
 import json
 import msvcrt
 import os
@@ -9,7 +10,60 @@ import shutil
 import winreg
 from pathlib import Path
 
-from app.desktop.stable_runtime_swap import StableRuntimeSwap, _attributes, fingerprint_tree
+from app.desktop.stable_runtime_swap import StableRuntimeSwap, _attributes, _tree_entries, fingerprint_tree
+
+
+def _inventory(transaction):
+    return transaction.root / "runtime-inventory.json"
+
+
+def _read_inventory(transaction):
+    path = _inventory(transaction)
+    if _attributes(path) is None:
+        return None
+    return path.read_text(encoding="utf-8")
+
+
+def _write_inventory(transaction, content):
+    path = _inventory(transaction)
+    pending = path.with_suffix(".next")
+    if _attributes(pending) is None:
+        transaction._publish(pending, content)
+    if pending.read_text(encoding="utf-8") != content:
+        raise ValueError("Inventário intermediário divergente.")
+    pending.replace(path)
+
+
+def remove_known_runtime(transaction, inventory):
+    """Only remove paths observed in the runtime and matching the inventory."""
+    known = {tuple(entry) for entry in json.loads(inventory)}
+    entries = _tree_entries(transaction.active) or []
+    for entry in reversed(entries):
+        if entry not in known:
+            continue
+        kind, name, *digest = entry
+        path = transaction.active / name
+        for parent in path.parents:
+            if parent == transaction.root:
+                break
+            _attributes(parent)
+        _attributes(path)
+        if kind == "file":
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest[0]:
+                    continue
+            path.unlink()
+        else:
+            try:
+                path.rmdir()
+            except OSError:
+                if not any(path.iterdir()):
+                    raise
+    try:
+        transaction.active.rmdir()
+    except OSError:
+        if not any(transaction.active.iterdir()):
+            raise
 
 
 def version_tuple(value: str) -> tuple[int, ...]:
@@ -87,16 +141,20 @@ def _apply_locked(transaction, marker, version, expected, source, local, app_id)
     else:
         shutil.copytree(source, transaction.next)
     old_marker = marker.read_text(encoding="utf-8")
+    old_inventory = _read_inventory(transaction)
+    new_inventory = json.dumps(_tree_entries(transaction.next))
     identity["version"] = version
     new_marker = json.dumps(identity, separators=(",", ":"))
     transaction._publish(metadata, json.dumps({
         "old_marker": old_marker, "new_marker": new_marker,
         "old": fingerprint_tree(transaction.active), "new": expected,
         "app_id": app_id,
+        "old_inventory": old_inventory, "new_inventory": new_inventory,
     }))
     try:
         transaction.begin(expected)
         _replace_marker(transaction, marker, new_marker)
+        _write_inventory(transaction, new_inventory)
         _set_registration(transaction, app_id, version)
         if result is not None:
             transaction._publish(result, f"SUCCESS|{version}|{transaction.root}|{local}")
@@ -163,18 +221,53 @@ def _recover_identity(transaction, marker: Path, metadata: Path, app_id) -> None
         if current != record["old_marker"]:
             _replace_marker(transaction, marker, record["old_marker"])
         _set_registration(transaction, app_id, json.loads(record["old_marker"])["version"])
+        current_inventory = _read_inventory(transaction)
+        if current_inventory not in (record["old_inventory"], record["new_inventory"]):
+            raise ValueError("Inventário instalado divergente.")
+        if record["old_inventory"] is None:
+            _inventory(transaction).unlink(missing_ok=True)
+        else:
+            _write_inventory(transaction, record["old_inventory"])
     else:
+        if _read_inventory(transaction) != record["new_inventory"]:
+            raise ValueError("Inventário confirmado divergente.")
         _set_registration(transaction, app_id, json.loads(record["new_marker"])["version"])
         transaction.committed.unlink(missing_ok=True)
         transaction.cleanup_manifest.unlink(missing_ok=True)
     metadata.unlink()
 
 
+def uninstall(app_id: str) -> None:
+    root = Path(os.environ["LOCALAPPDATA"]).absolute() / "Programs" / "GuildIdleManagerStable"
+    transaction = StableRuntimeSwap(root)
+    marker = root / ".gim-desktop-install.json"
+    _attributes(marker)
+    identity = json.loads(marker.read_text(encoding="utf-8"))
+    if identity.get("product") != "org.guildidlemanager.desktop" or identity.get("channel") != "stable":
+        raise ValueError("Identidade stable inválida.")
+    _registration(transaction, app_id)
+    if any(_attributes(path) is not None for path in (
+        transaction.journal, transaction.backup, transaction.next, transaction.committed,
+        transaction.cleanup_manifest, root / "runtime-upgrade.identity.json",
+    )):
+        raise ValueError("Atualização pendente.")
+    inventory = _read_inventory(transaction)
+    if inventory is not None:
+        remove_known_runtime(transaction, inventory)
+        _inventory(transaction).unlink()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", required=True)
-    parser.add_argument("--fingerprint", required=True)
-    parser.add_argument("--payload", required=True, type=Path)
+    parser.add_argument("--version")
+    parser.add_argument("--fingerprint")
+    parser.add_argument("--payload", type=Path)
     parser.add_argument("--app-id", required=True)
+    parser.add_argument("--uninstall", action="store_true")
     args = parser.parse_args()
-    apply(args.version, args.fingerprint, args.payload, args.app_id)
+    if args.uninstall:
+        uninstall(args.app_id)
+    elif args.version and args.fingerprint and args.payload:
+        apply(args.version, args.fingerprint, args.payload, args.app_id)
+    else:
+        parser.error("Argumentos de atualização incompletos.")

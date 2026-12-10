@@ -6,10 +6,25 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from app.desktop.stable_runtime_swap import StableRuntimeSwap, fingerprint_tree
-from app.desktop.stable_swap_cli import apply
+from app.desktop.stable_swap_cli import apply, remove_known_runtime
+from app.desktop.stable_runtime_swap import _tree_entries
 
 
 class StableSwapCliTests(TestCase):
+    def test_uninstall_only_matching_inventory_files(self):
+        with TemporaryDirectory() as directory:
+            transaction = StableRuntimeSwap(Path(directory))
+            transaction.active.mkdir()
+            (transaction.active / "known").write_text("original")
+            (transaction.active / "changed").write_text("original")
+            inventory = json.dumps(_tree_entries(transaction.active))
+            (transaction.active / "changed").write_text("changed")
+            (transaction.active / "unknown").write_text("unknown")
+            remove_known_runtime(transaction, inventory)
+            self.assertFalse((transaction.active / "known").exists())
+            self.assertEqual((transaction.active / "changed").read_text(), "changed")
+            self.assertEqual((transaction.active / "unknown").read_text(), "unknown")
+
     def test_interrupted_after_commit_finishes_cleanup_on_next_upgrade(self):
         class Interrupted(BaseException):
             pass

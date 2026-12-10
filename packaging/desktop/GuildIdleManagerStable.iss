@@ -41,10 +41,14 @@ SolidCompression=yes
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{code:RuntimeDestination}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{code:RuntimeDestination}"; Flags: ignoreversion recursesubdirs createallsubdirs uninsneveruninstall
 Source: "{#MarkerFile}"; DestDir: "{app}"; DestName: ".gim-desktop-install.json"; Check: IsFreshInstall
 #ifdef StableSwapExecutor
 Source: "{#StableSwapExecutor}"; DestName: "GimStableSwap.exe"; Flags: dontcopy
+Source: "{#StableSwapExecutor}"; DestDir: "{app}"; DestName: "GimStableSwap.exe"; Check: IsFreshInstall
+#endif
+#ifdef StableRuntimeInventory
+Source: "{#StableRuntimeInventory}"; DestDir: "{app}"; DestName: "runtime-inventory.json"; Flags: uninsneveruninstall; Check: IsFreshInstall
 #endif
 #ifdef WebView2Bootstrapper
 Source: "{#WebView2Bootstrapper}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
@@ -203,7 +207,19 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Runtime, LockPath: String;
   LockContents: AnsiString;
+#ifdef StableSwapExecutor
+  ExitCode: Integer;
+#endif
 begin
+#ifdef StableSwapExecutor
+  if CurUninstallStep = usUninstall then
+  begin
+    if not InstallPathAllowed or not SafeInstalledTree(ExpandConstant('{app}')) or
+       not Exec(ExpandConstant('{app}\GimStableSwap.exe'), '--uninstall --app-id {#StableAppId}',
+         ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+      RaiseException('Não foi possível verificar e remover os arquivos conhecidos do runtime stable.');
+  end;
+#endif
   if CurUninstallStep = usPostUninstall then
   begin
     Runtime := ExpandConstant('{app}\runtime');
