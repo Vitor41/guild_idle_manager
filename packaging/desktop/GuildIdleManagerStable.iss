@@ -28,6 +28,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#CandidateOutput}
 OutputBaseFilename=GuildIdleManager-{#StableVersion}-stable-Setup
 SetupLogging=yes
+SetupMutex={#StableAppId}.setup
 Uninstallable=IsFreshInstall
 CreateUninstallRegKey=IsFreshInstall
 RestartApplications=no
@@ -62,9 +63,9 @@ const
 
 var
   HandoffResult: String;
-  PreviousTree: String;
-  UpgradeCommitted: Boolean;
-  ReceiptFailed: Boolean;
+
+
+
   IsUpgrade: Boolean;
   SwapFailed: Boolean;
 
@@ -334,73 +335,59 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  AppPath, BackupPath: String;
+  AppPath: String;
 begin
   AppPath := ExpandConstant('{app}');
+  if not InstallPathAllowed then
+  begin
+    Result := 'O destino da instalação é inválido ou está redirecionado.';
+    Exit;
+  end;
   if FileExists(AddBackslash(AppPath) + 'GuildIdleManager.exe') then
   begin
     Result := 'Desinstale a versão stable local anterior pelo desinstalador nativo antes de continuar. As campanhas serão preservadas.';
     Exit;
   end;
-  { The new layout is installable, but upgrades require the journaled runtime
-    swap. Refuse existing installations before entering the old copy path. }
-  if (HandoffResult <> '') or (GetFileAttributes(AppPath) <> MissingAttributes) or
-     (GetFileAttributes(AppPath + '.upgrade-backup') <> MissingAttributes) then
+  if (GetFileAttributes(AppPath) <> MissingAttributes) <> IsUpgrade then
   begin
-#if defined(StableSwapExecutor) && defined(StableSwapFingerprint)
-    if InstallPathAllowed and IsOlderManagedStable and
-       (GetFileAttributes(AppPath + '.upgrade-backup') = MissingAttributes) then
-    begin
-      Result := ResolveWebView2;
-      if (Result = '') and (not InstallPathAllowed or not IsOlderManagedStable) then
-        Result := 'A instalação mudou durante a verificação de requisitos.';
-      Exit;
-    end;
-#endif
-    Result := 'A atualização transacional da instalação stable ainda não está disponível neste candidato.';
+    Result := 'O destino mudou desde a abertura do assistente. Feche e abra novamente.';
     Exit;
   end;
-  BackupPath := AppPath + '.upgrade-backup';
-  if GetFileAttributes(BackupPath) <> MissingAttributes then
+  if GetFileAttributes(AppPath + '.upgrade-backup') <> MissingAttributes then
   begin
-    if not InstallPathAllowed or (GetFileAttributes(AppPath) <> MissingAttributes) or
-       not IsOlderManagedStableTree(BackupPath) or not RenameFile(BackupPath, AppPath) then
+    Result := 'Existe uma atualização de layout anterior pendente.';
+    Exit;
+  end;
+  if IsUpgrade then
+  begin
+#if defined(StableSwapExecutor) && defined(StableSwapFingerprint)
+    if not IsOlderManagedStable then
     begin
-      Result := 'Atualização anterior pendente. Verifique os caminhos preservados: ' +
-        AppPath + ' e ' + BackupPath;
+      Result := 'O destino não é uma instalação stable compatível de versão anterior.';
       Exit;
     end;
-  end;
-  Result := '';
-  if not InstallPathAllowed then
-    Result := 'O destino da instalação é inválido ou está redirecionado.'
-  else if (GetFileAttributes(ExpandConstant('{app}')) <> MissingAttributes) and
-          not IsOlderManagedStable then
-    Result := 'O destino não é uma instalação stable compatível de versão anterior.'
-  else if (HandoffResult <> '') and not DirExists(ExpandConstant('{app}')) then
-    Result := 'A instalação stable a atualizar não foi encontrada.'
-  else
+#else
+    Result := 'A atualização transacional não está disponível neste candidato.';
+    Exit;
+#endif
+  end
+  else if HandoffResult <> '' then
   begin
-    Result := ResolveWebView2;
-    if (Result = '') and (not InstallPathAllowed or
-       ((GetFileAttributes(ExpandConstant('{app}')) <> MissingAttributes) and not IsOlderManagedStable) or
-       ((HandoffResult <> '') and not DirExists(ExpandConstant('{app}')))) then
-      Result := 'O destino da atualização mudou durante a verificação de requisitos.';
+    Result := 'A instalação stable a atualizar não foi encontrada.';
+    Exit;
   end;
-  if (Result = '') and DirExists(AppPath) then
-  begin
-    if (GetFileAttributes(BackupPath) <> MissingAttributes) or
-       not RenameFile(AppPath, BackupPath) then
-      Result := 'Não foi possível reservar a instalação anterior.'
-    else
-      PreviousTree := BackupPath;
-  end;
+  Result := ResolveWebView2;
+  if Result <> '' then
+    Exit;
+  if not InstallPathAllowed or
+     ((GetFileAttributes(AppPath) <> MissingAttributes) <> IsUpgrade) or
+     (IsUpgrade and not IsOlderManagedStable) or
+     (GetFileAttributes(AppPath + '.upgrade-backup') <> MissingAttributes) then
+    Result := 'O destino mudou durante a verificação de requisitos.';
 end;
-
 procedure CurStepChanged(CurStep: TSetupStep);
-var
-  Marker: AnsiString;
 #if defined(StableSwapExecutor) && defined(StableSwapFingerprint)
+var
   ExitCode: Integer;
 #endif
 begin
@@ -422,23 +409,6 @@ begin
     Exit;
   end;
 #endif
-  if CurStep = ssDone then
-  begin
-    UpgradeCommitted := InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
-       LoadStringFromFile(ExpandConstant('{app}\.gim-desktop-install.json'), Marker) and
-       (Marker = StableMarker) and FileExists(ExpandConstant('{app}\runtime\GuildIdleManager.exe'));
-    if UpgradeCommitted and (HandoffResult <> '') then
-    begin
-      ReceiptFailed := (GetFileAttributes(HandoffResult) <> MissingAttributes) or
-        not SaveStringToFile(HandoffResult, 'SUCCESS|{#StableVersion}|' +
-          ExpandConstant('{app}') + '|' + ExpandConstant('{localappdata}'), False);
-      if ReceiptFailed then
-      begin
-        UpgradeCommitted := False;
-        Log('Não foi possível registrar o resultado da atualização. Backup preservado em ' + PreviousTree);
-      end;
-    end;
-  end;
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -446,45 +416,6 @@ begin
   Result := 0;
   if SwapFailed then
     Result := 1;
-end;
-
-procedure DeinitializeSetup;
-var
-  AppPath, FailedTree: String;
-  Attempt: Integer;
-begin
-  if PreviousTree = '' then
-    Exit;
-  { Inno has already finalized its registration by ssDone. Preserve both trees
-    for recovery rather than restoring files under the new registration. }
-  if ReceiptFailed then
-    Exit;
-  if not InstallPathAllowed or not SafeInstalledTree(PreviousTree) then
-  begin
-    Log('Recuperação recusada: verifique a árvore preservada em ' + PreviousTree);
-    Exit;
-  end;
-  if UpgradeCommitted then
-  begin
-    if not DelTree(PreviousTree, True, True, True) then
-      Log('Não foi possível limpar o backup da atualização: ' + PreviousTree);
-    Exit;
-  end;
-  AppPath := ExpandConstant('{app}');
-  Attempt := 0;
-  repeat
-    Attempt := Attempt + 1;
-    FailedTree := AppPath + '.upgrade-failed-' + IntToStr(Attempt);
-  until (GetFileAttributes(FailedTree) = MissingAttributes) or (Attempt = 1000);
-  if GetFileAttributes(AppPath) <> MissingAttributes then
-    if (GetFileAttributes(FailedTree) <> MissingAttributes) or
-       not SafeInstalledTree(AppPath) or not RenameFile(AppPath, FailedTree) then
-    begin
-      Log('Não foi possível afastar a instalação incompleta. Backup: ' + PreviousTree);
-      Exit;
-    end;
-  if not RenameFile(PreviousTree, AppPath) then
-    Log('Não foi possível restaurar a instalação anterior. Backup: ' + PreviousTree);
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
