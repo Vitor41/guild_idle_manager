@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 
+from app.core.version import APP_VERSION
 from app.desktop.paths import desktop_data_folder, user_data_directory, user_log_directory
 
 
@@ -289,8 +290,10 @@ try {
             throw 'O Setup terminou sem confirmar a instalacao do pacote.'
         }
         $setupResultText = Get-Content -LiteralPath $setupResult -Raw
-        $expectedResultPrefix = "SUCCESS|$expectedVersion|$installDirectory|$expectedLocalAppData"
-        if (-not $setupResultText.StartsWith($expectedResultPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $fields = $setupResultText.Split('|')
+        if ($fields.Count -ne 4 -or $fields[0] -cne 'SUCCESS' -or $fields[1] -cne $expectedVersion -or
+            -not [string]::Equals($fields[2], $installDirectory, [StringComparison]::OrdinalIgnoreCase) -or
+            -not [string]::Equals($fields[3], $expectedLocalAppData, [StringComparison]::OrdinalIgnoreCase)) {
             throw "O Setup nao confirmou a versao e o perfil temporario esperados: $($setupResultText.Trim())"
         }
         Write-HandoffLog 'INFO' "Installer confirmed target profile and version: $setupResultText"
@@ -301,6 +304,10 @@ try {
             throw "Setup terminou sem o marcador de instalacao esperado em $installMarker"
         }
         $installedIdentity = Get-Content -LiteralPath $installMarker -Raw | ConvertFrom-Json
+        $expectedChannel = if ($dataFolder -eq 'GuildIdleManagerStable') { 'stable' } else { '__INSTALLED_CHANNEL__' }
+        if ($installedIdentity.product -cne 'org.guildidlemanager.desktop' -or $installedIdentity.channel -cne $expectedChannel) {
+            throw 'O marcador da instalação não corresponde ao produto e canal esperados.'
+        }
         if ($installedIdentity.version -ne $expectedVersion) {
             throw "Setup terminou com a versao instalada '$($installedIdentity.version)', esperada '$expectedVersion'."
         }
@@ -350,6 +357,26 @@ try {
     if ($handoffLock -ne $null) {
         $handoffLock.Dispose()
     }
+    if ($setupStarted -and $setupExitCode -ne 0 -and $dataFolder -eq 'GuildIdleManagerStable') {
+        try {
+            $oldExe = Join-Path $installDirectory 'GuildIdleManager.exe'
+            $oldMarker = Join-Path $installDirectory '.gim-desktop-install.json'
+            foreach ($candidate in @($oldExe, $oldMarker)) {
+                $item = Get-Item -LiteralPath $candidate -Force
+                while ($item) {
+                    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Caminho de recuperação redirecionado.' }
+                    $item = if ($item -is [IO.FileInfo]) { $item.Directory } else { $item.Parent }
+                }
+            }
+            $oldIdentity = Get-Content -LiteralPath $oldMarker -Raw | ConvertFrom-Json
+            if ($oldIdentity.product -ceq 'org.guildidlemanager.desktop' -and
+                $oldIdentity.channel -ceq 'stable' -and $oldIdentity.version -ceq '__PREVIOUS_VERSION__') {
+                Start-Process -FilePath $oldExe -ArgumentList '--play' -WorkingDirectory $installDirectory -WindowStyle Normal | Out-Null
+            }
+        } catch {
+            Write-HandoffLog 'WARNING' "Previous stable installation could not be reopened: $($_.Exception.Message)"
+        }
+    }
     $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
     $full = [IO.Path]::GetFullPath($staging)
     if ($setupStarted -and $setupExitCode -eq 0 -and $full.StartsWith($temp, [StringComparison]::OrdinalIgnoreCase) -and
@@ -370,6 +397,10 @@ try {
     )
     helper = helper.replace("__PID__", str(parent_pid))
     helper = helper.replace("__DATA_FOLDER__", desktop_data_folder())
+    helper = helper.replace("__PREVIOUS_VERSION__", APP_VERSION)
+    from app.services.github_releases import read_installed_channel
+
+    helper = helper.replace("__INSTALLED_CHANNEL__", read_installed_channel() or "DEV")
     mutex_name = _instance_mutex_name()
     helper = helper.replace("__MUTEX__", base64.b64encode(mutex_name.encode("utf-8")).decode("ascii"))
     ready_file = staging / ".handoff-ready"

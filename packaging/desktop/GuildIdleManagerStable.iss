@@ -54,6 +54,8 @@ const
 
 var
   HandoffResult: String;
+  PreviousTree: String;
+  UpgradeCommitted: Boolean;
 
 function GetFileAttributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -271,23 +273,72 @@ begin
   else if (HandoffResult <> '') and not DirExists(ExpandConstant('{app}')) then
     Result := 'A instalação stable a atualizar não foi encontrada.'
   else
+  begin
     Result := ResolveWebView2;
+    if (Result = '') and (not InstallPathAllowed or
+       ((GetFileAttributes(ExpandConstant('{app}')) <> MissingAttributes) and not IsOlderManagedStable) or
+       ((HandoffResult <> '') and not DirExists(ExpandConstant('{app}')))) then
+      Result := 'O destino da atualização mudou durante a verificação de requisitos.';
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Marker: AnsiString;
 begin
-  if (CurStep = ssDone) and (HandoffResult <> '') then
+  if (CurStep = ssInstall) and DirExists(ExpandConstant('{app}')) then
   begin
-    if InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
+    if not InstallPathAllowed or not IsOlderManagedStable then
+      RaiseException('A instalação anterior não pôde ser confirmada.');
+    PreviousTree := ExpandConstant('{app}.upgrade-backup');
+    if (GetFileAttributes(PreviousTree) <> MissingAttributes) or
+       not RenameFile(ExpandConstant('{app}'), PreviousTree) then
+    begin
+      PreviousTree := '';
+      RaiseException('Não foi possível reservar a instalação anterior.');
+    end;
+  end;
+  if CurStep = ssDone then
+  begin
+    UpgradeCommitted := InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
        LoadStringFromFile(ExpandConstant('{app}\.gim-desktop-install.json'), Marker) and
-       (Marker = StableMarker) and
+       (Marker = StableMarker) and FileExists(ExpandConstant('{app}\GuildIdleManager.exe'));
+    if UpgradeCommitted and (HandoffResult <> '') and
        (GetFileAttributes(HandoffResult) = MissingAttributes) then
       if not SaveStringToFile(HandoffResult, 'SUCCESS|{#StableVersion}|' +
         ExpandConstant('{app}') + '|' + ExpandConstant('{localappdata}'), False) then
         Log('Não foi possível registrar o resultado da atualização.');
   end;
+end;
+
+procedure DeinitializeSetup;
+var
+  AppPath, FailedTree: String;
+begin
+  if PreviousTree = '' then
+    Exit;
+  if not InstallPathAllowed or not SafeInstalledTree(PreviousTree) then
+  begin
+    Log('Recuperação recusada: verifique a árvore preservada em ' + PreviousTree);
+    Exit;
+  end;
+  if UpgradeCommitted then
+  begin
+    if not DelTree(PreviousTree, True, True, True) then
+      Log('Não foi possível limpar o backup da atualização: ' + PreviousTree);
+    Exit;
+  end;
+  AppPath := ExpandConstant('{app}');
+  FailedTree := AppPath + '.upgrade-failed';
+  if GetFileAttributes(AppPath) <> MissingAttributes then
+    if (GetFileAttributes(FailedTree) <> MissingAttributes) or
+       not SafeInstalledTree(AppPath) or not RenameFile(AppPath, FailedTree) then
+    begin
+      Log('Não foi possível afastar a instalação incompleta. Backup: ' + PreviousTree);
+      Exit;
+    end;
+  if not RenameFile(PreviousTree, AppPath) then
+    Log('Não foi possível restaurar a instalação anterior. Backup: ' + PreviousTree);
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
