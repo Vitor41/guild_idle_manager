@@ -82,6 +82,7 @@ if (-not [string]::IsNullOrWhiteSpace($GitHubPublicKeyBase64)) {
 $distributionConfigFile = Join-Path $buildRoot 'gim-release-config.json'
 $distributionConfig = [ordered]@{
     schema_version = 1
+    channel = $Channel
     owner = $GitHubOwner
     repo = $GitHubRepo
     public_key_b64 = $GitHubPublicKeyBase64

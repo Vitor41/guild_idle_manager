@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from contextlib import closing
 from datetime import datetime, timezone
 import os
+from app.desktop.paths import desktop_data_folder
 from pathlib import Path
 import sqlite3
 import shutil
@@ -79,7 +80,7 @@ def default_saves_directory() -> Path:
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data:
         raise RuntimeError("A pasta de dados local não está disponível. Não foi possível localizar as campanhas.")
-    return Path(local_app_data) / "GuildIdleManager" / "saves"
+    return Path(local_app_data) / desktop_data_folder() / "saves"
 
 
 class CampaignService:

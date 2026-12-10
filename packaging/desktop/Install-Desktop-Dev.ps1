@@ -1,7 +1,8 @@
 param(
     [ValidateSet('DEV', 'stable', 'beta')]
     [string]$Channel = 'DEV',
-    [switch]$NoShortcut
+    [switch]$NoShortcut,
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,29 @@ $ErrorActionPreference = 'Stop'
 # install operations so Windows does not keep the target directory in use.
 Set-Location -LiteralPath $PSScriptRoot
 $appVersionFile = Join-Path $PSScriptRoot 'gim-app-version.txt'
+if ($Uninstall -and $Channel -eq 'stable') {
+    $target = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\GuildIdleManagerStable'))
+    $marker = Join-Path $target '.gim-desktop-install.json'
+    $current = Get-Item -LiteralPath $marker -Force
+    while ($current) {
+        if ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Caminho de desinstalacao invalido.' }
+        $current = if ($current -is [IO.FileInfo]) { $current.Directory } else { $current.Parent }
+    }
+    $identity = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+    if ($identity.product -ne 'org.guildidlemanager.desktop' -or $identity.channel -ne 'stable') { throw 'Instalacao stable nao identificada.' }
+    Add-Type -AssemblyName System.Windows.Forms
+    $answer = [Windows.Forms.MessageBox]::Show('Remover o aplicativo? As campanhas e os dados locais serao preservados.', 'Guild Idle Manager - Desinstalar', 'OKCancel')
+    if ($answer -ne 'OK') { return }
+    if (Get-ChildItem -LiteralPath $target -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }) {
+        throw 'Pasta de instalacao contem redirecionamentos.'
+    }
+    Set-Location -LiteralPath $env:LOCALAPPDATA
+    Remove-Item -LiteralPath $target -Recurse -Force
+    $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Guild Idle Manager stable.lnk'
+    if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
+    return
+}
 if (-not (Test-Path -LiteralPath $appVersionFile -PathType Leaf)) {
     throw "Versao esperada do pacote nao encontrada: $appVersionFile"
 }
@@ -44,7 +68,7 @@ if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
 }
 
 $programs = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs'))
-$target = Join-Path $programs 'GuildIdleManager'
+$target = Join-Path $programs $(if ($Channel -eq 'stable') { 'GuildIdleManagerStable' } else { 'GuildIdleManager' })
 $markerName = '.gim-desktop-install.json'
 $markerValue = (@{ product = 'org.guildidlemanager.desktop'; channel = $Channel; version = $appVersion } | ConvertTo-Json -Compress)
 
@@ -78,6 +102,22 @@ function Assert-ManagedInstall([string]$Path) {
 }
 
 Assert-NoReparsePoint $programs
+if ($Channel -eq 'stable') {
+    Add-Type -AssemblyName System.Windows.Forms
+    $data = Join-Path $env:LOCALAPPDATA 'GuildIdleManagerStable'
+    $preview = "Instalar Guild Idle Manager $appVersion?`n`nAplicativo: $target`nDados e campanhas: $data`nAtalho: Guild Idle Manager stable (Area de Trabalho)`n`nRequer Microsoft Edge WebView2 Runtime. Instalacao por usuario."
+    if ([Windows.Forms.MessageBox]::Show($preview, 'Guild Idle Manager - Instalar', 'OKCancel') -ne 'OK') { return }
+    $webviewClients = @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients', 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients', 'HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients')
+    $runtime = foreach ($key in $webviewClients) {
+        if (Test-Path $key) {
+            Get-ChildItem $key | Get-ItemProperty | Where-Object { $_.name -like '*WebView2*' -and $_.pv -and $_.pv -ne '0.0.0.0' }
+        }
+    }
+    if (-not $runtime) {
+        [void][Windows.Forms.MessageBox]::Show('Instale o Microsoft Edge WebView2 Runtime pelo site da Microsoft e execute o Setup novamente.', 'Requisito do Guild Idle Manager')
+        throw 'Microsoft Edge WebView2 Runtime ausente.'
+    }
+}
 $targetExists = Test-Path -LiteralPath $target
 if ($targetExists) { Assert-ManagedInstall $target }
 
@@ -219,6 +259,16 @@ try {
         Write-Output "Atalho criado em $shortcutPath"
     }
 
+    if ($Channel -eq 'stable') {
+        $uninstaller = Join-Path $target 'Uninstall-GuildIdleManager.ps1'
+        Copy-Item -LiteralPath $PSCommandPath -Destination $uninstaller -Force
+        $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
+        New-Item -Path $key -Force | Out-Null
+        Set-ItemProperty -LiteralPath $key -Name DisplayName -Value 'Guild Idle Manager'
+        Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value $appVersion
+        Set-ItemProperty -LiteralPath $key -Name InstallLocation -Value $target
+        Set-ItemProperty -LiteralPath $key -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstaller`" -Channel stable -Uninstall"
+    }
     if ($setupResultFile) {
         $setupResult = "SUCCESS|$appVersion|$target|$actualLocalAppData"
         [System.IO.File]::WriteAllText($setupResultFile, $setupResult, [System.Text.UTF8Encoding]::new($false))

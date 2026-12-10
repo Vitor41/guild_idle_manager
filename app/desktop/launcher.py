@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 
-from app.desktop.paths import user_data_directory, user_log_directory
+from app.desktop.paths import desktop_data_folder, user_data_directory, user_log_directory
 
 
 class DesktopAlreadyRunningError(RuntimeError):
@@ -33,6 +33,8 @@ def _instance_mutex_name(local_app_data: str | None = None) -> str:
     if not profile_root:
         raise RuntimeError("A pasta de dados local não está disponível.")
     identity = os.path.normcase(os.path.abspath(profile_root)).encode("utf-8")
+    if desktop_data_folder() == "GuildIdleManagerStable":
+        identity += b"\\GuildIdleManagerStable"
     suffix = hashlib.sha256(identity).hexdigest()[:24]
     return f"Local\\GuildIdleManager-{suffix}"
 
@@ -194,8 +196,9 @@ $staging = [IO.Path]::GetDirectoryName($setup)
 $setupStdout = Join-Path $staging 'setup.stdout.log'
 $setupStderr = Join-Path $staging 'setup.stderr.log'
 $expectedLocalAppData = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
-$installDirectory = Join-Path $expectedLocalAppData 'Programs\GuildIdleManager'
-$handoffLockPath = Join-Path $expectedLocalAppData 'GuildIdleManager\locks\update-handoff.lock'
+$dataFolder = '__DATA_FOLDER__'
+$installDirectory = Join-Path (Join-Path $expectedLocalAppData 'Programs') $dataFolder
+$handoffLockPath = Join-Path (Join-Path $expectedLocalAppData $dataFolder) 'locks\update-handoff.lock'
 $mutexName = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__MUTEX__'))
 $readyFile = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__READY__'))
 $setupResult = Join-Path $staging ('.setup-result-' + [Guid]::NewGuid().ToString('N') + '.txt')
@@ -366,6 +369,7 @@ try {
         base64.b64encode((expected_version or "").encode("utf-8")).decode("ascii"),
     )
     helper = helper.replace("__PID__", str(parent_pid))
+    helper = helper.replace("__DATA_FOLDER__", desktop_data_folder())
     mutex_name = _instance_mutex_name()
     helper = helper.replace("__MUTEX__", base64.b64encode(mutex_name.encode("utf-8")).decode("ascii"))
     ready_file = staging / ".handoff-ready"
