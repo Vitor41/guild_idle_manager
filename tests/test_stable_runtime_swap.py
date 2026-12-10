@@ -7,6 +7,24 @@ from app.desktop.stable_runtime_swap import StableRuntimeSwap, fingerprint_tree
 
 
 class StableRuntimeSwapTests(TestCase):
+    def test_commit_keeps_verified_backup_and_rejects_divergence(self):
+        with TemporaryDirectory() as directory:
+            transaction = StableRuntimeSwap(Path(directory))
+            transaction.active.mkdir()
+            transaction.next.mkdir()
+            (transaction.active / "old").write_text("old")
+            (transaction.next / "new").write_text("new")
+            transaction.begin(fingerprint_tree(transaction.next))
+            transaction.commit()
+            resumed = StableRuntimeSwap(Path(directory))
+            self.assertEqual(resumed.committed_layout(), (transaction.active, transaction.backup))
+            with self.assertRaises(ValueError):
+                resumed.rollback()
+            (transaction.backup / "old").write_text("different")
+            with self.assertRaises(ValueError):
+                resumed.committed_layout()
+            self.assertEqual((transaction.backup / "old").read_text(), "different")
+
     def test_rollback_after_each_rename_boundary(self):
         for stop_at in (1, 2, 3):
             with self.subTest(stop_at=stop_at), TemporaryDirectory() as directory:

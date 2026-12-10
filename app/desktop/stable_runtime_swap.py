@@ -108,7 +108,20 @@ class StableRuntimeSwap:
         layout = tuple(fingerprint_tree(path) for path in (self.active, self.next, self.backup))
         if layout != (data["new"], None, data["old"]):
             raise ValueError("Não foi possível confirmar a árvore instalada.")
-        with self.committed.open("x", encoding="ascii") as stream:
-            stream.write(data["new"])
-            stream.flush()
+        # Empty marker created exclusively: existence is the atomic phase bit.
+        # It has no partially written contents for a recovery run to interpret.
+        with self.committed.open("xb") as stream:
             os.fsync(stream.fileno())
+
+    def committed_layout(self) -> tuple[Path, Path | None]:
+        """Return verified paths for cleanup without deleting either tree."""
+        data = self._read()
+        marker = _attributes(self.committed)
+        if marker is None or not stat.S_ISREG(marker.st_mode) or marker.st_size != 0:
+            raise ValueError("Confirmação de atualização inválida.")
+        active, prepared, backup = (
+            fingerprint_tree(path) for path in (self.active, self.next, self.backup)
+        )
+        if active != data["new"] or prepared is not None or backup not in (None, data["old"]):
+            raise ValueError("Árvores divergentes após confirmação. Nenhum arquivo foi removido.")
+        return self.active, self.backup if backup else None
