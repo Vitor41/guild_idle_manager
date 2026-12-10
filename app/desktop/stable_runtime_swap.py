@@ -7,7 +7,6 @@ import json
 import os
 import stat
 import tempfile
-import shutil
 from pathlib import Path
 
 
@@ -184,5 +183,27 @@ class StableRuntimeSwap:
             previous = [tuple(entry) for entry in entries]
             if _fingerprint(previous) != data["old"] or not set(remaining or ()).issubset(previous):
                 raise ValueError("Backup divergente. Nenhum arquivo foi removido.")
-        if remaining is not None:
-            shutil.rmtree(self.backup)
+        if remaining is None:
+            return
+        # Never recursively remove entries that appeared after verification.
+        for kind, name, *digest in reversed(remaining):
+            path = self.backup / name
+            for parent in path.parents:
+                if parent == self.root:
+                    break
+                info = _attributes(parent)
+                if info is not None and not stat.S_ISDIR(info.st_mode):
+                    raise ValueError("Pasta do backup não é mais válida.")
+            info = _attributes(path)
+            if info is None:
+                continue
+            if kind == "directory" and stat.S_ISDIR(info.st_mode):
+                path.rmdir()
+            elif kind == "file" and stat.S_ISREG(info.st_mode):
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != digest[0]:
+                        raise ValueError("Arquivo do backup mudou após verificação.")
+                path.unlink()
+            else:
+                raise ValueError("Entrada do backup mudou após verificação.")
+        self.backup.rmdir()

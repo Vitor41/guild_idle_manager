@@ -36,14 +36,18 @@ class StableRuntimeSwapTests(TestCase):
             transaction.begin(fingerprint_tree(transaction.next))
             transaction.commit()
 
-            def interrupted_delete(path):
-                (path / "old-a").unlink()
-                raise OSError("interrupted")
+            original_unlink = Path.unlink
 
-            with patch("app.desktop.stable_runtime_swap.shutil.rmtree", side_effect=interrupted_delete):
+            def interrupted_delete(path, *args, **kwargs):
+                if path == transaction.backup / "old-a":
+                    raise OSError("interrupted")
+                return original_unlink(path, *args, **kwargs)
+
+            with patch.object(Path, "unlink", interrupted_delete):
                 with self.assertRaises(OSError):
                     transaction.cleanup()
             self.assertTrue(transaction.cleanup_manifest.is_file())
+            self.assertFalse((transaction.backup / "old-b").exists())
             unknown = transaction.backup / "unknown"
             unknown.write_text("do not remove")
             with self.assertRaisesRegex(ValueError, "Backup divergente"):
@@ -53,6 +57,29 @@ class StableRuntimeSwapTests(TestCase):
             StableRuntimeSwap(root).cleanup()
             self.assertFalse(transaction.backup.exists())
             self.assertEqual((transaction.active / "new-only").read_text(), "new")
+
+    def test_cleanup_does_not_delete_an_entry_added_after_verification(self):
+        with TemporaryDirectory() as directory:
+            transaction = StableRuntimeSwap(Path(directory))
+            transaction.active.mkdir()
+            transaction.next.mkdir()
+            (transaction.active / "old").write_text("old")
+            (transaction.next / "new").write_text("new")
+            transaction.begin(fingerprint_tree(transaction.next))
+            transaction.commit()
+            unknown = transaction.backup / "added-during-cleanup"
+            original_unlink = Path.unlink
+
+            def insert_before_delete(path, *args, **kwargs):
+                if path == transaction.backup / "old":
+                    unknown.write_text("preserve")
+                return original_unlink(path, *args, **kwargs)
+
+            with patch.object(Path, "unlink", insert_before_delete):
+                with self.assertRaises(OSError):
+                    transaction.cleanup()
+            self.assertEqual(unknown.read_text(), "preserve")
+            self.assertEqual((transaction.active / "new").read_text(), "new")
 
     def test_commit_keeps_verified_backup_and_rejects_divergence(self):
         with TemporaryDirectory() as directory:
