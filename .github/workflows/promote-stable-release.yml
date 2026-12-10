@@ -201,6 +201,11 @@ jobs:
             }
           }
           $tag = "stable-v$env:VERSION"
-          # Create the immutable release reference first; never reuse or move a tag.
-          gh api --method POST "repos/$env:GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:COMMIT" | Out-Null
+          # Use a pre-existing lightweight tag created by the maintainer.
+          # The Actions token may not create refs targeting workflow changes.
+          $stableRef = gh api "repos/$env:GH_REPO/git/ref/tags/$tag" | ConvertFrom-Json
+          if ($stableRef.ref -cne "refs/tags/$tag" -or $stableRef.object.type -cne 'commit' -or
+              $stableRef.object.sha -cne $env:COMMIT) {
+            throw 'A tag stable do mantenedor nao corresponde ao SHA DEV aprovado.'
+          }
           gh release create $tag release/GuildIdleManager-stable-Setup.exe release/gim-release.json release/gim-release.json.sig --verify-tag --title "Guild Idle Manager PRD $env:VERSION" --notes "Distribuicao Windows stable com manifesto Ed25519. Origem validada: $env:DEV_TAG, commit $env:COMMIT. Para ingressar no canal assinado, abra este Setup; as versoes seguintes sao verificadas pelo launcher stable."

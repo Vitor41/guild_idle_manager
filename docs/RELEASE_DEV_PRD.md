@@ -31,18 +31,21 @@ e tem backup local criptografado, fora do checkout e dos dados do jogo.
 2. Execute **Promover DEV assinada para PRD** no branch principal indicando
    a tag DEV e o SHA completo validado. Deixe **Publicar PRD** desmarcado
    para gerar somente o artefato interno do Actions.
-3. Teste o Setup PRD. Para publicar, execute o workflow com os mesmos
-   parametros e habilite **Publicar PRD**. Esse disparo recompila e verifica
-   o Setup novamente; confira o artefato desse proprio disparo antes de
-   aprovar o ambiente de publicacao. O job cria `stable-vX.Y.Z` no SHA
-   aprovado e publica o Setup, manifesto e assinatura. Nao sobrescreve tags.
+3. Teste o Setup PRD. O mantenedor cria a tag leve `stable-vX.Y.Z`
+   no SHA DEV aprovado (`git tag stable-vX.Y.Z SHA`, depois
+   `git push origin refs/tags/stable-vX.Y.Z`). O workflow nao cria
+   nem move tags.
+4. Para publicar, execute o workflow com os mesmos parametros e habilite
+   **Publicar PRD**. Esse disparo recompila e verifica o Setup novamente;
+   confira o artefato desse proprio disparo antes de aprovar o ambiente
+   de publicacao. O job confere a tag stable com o SHA DEV aprovado e
+   publica o Setup, manifesto e assinatura.
 
 O workflow verifica a assinatura DEV, a versao, a ancestralidade no branch
 principal e o SHA informado. A linha PRD assinada comeca em 1.0.1.
 Tags DEV anteriores ao suporte PRD no codigo
-nao sao candidatas. Se a criacao da release falhar depois da criacao da
-tag, trate manualmente o estado da tag antes de repetir; o workflow nao
-move nem reaproveita uma referencia existente.
+nao sao candidatas. Se a publicacao falhar, verifique se a tag continua
+no SHA aprovado e se nao existe ja uma release, antes de repetir.
 
 PRD usa Setup Inno com WebView2 como pre-requisito manual no workflow.
 O candidato com oferta do WebView2 fica separado ate validar a instalacao
