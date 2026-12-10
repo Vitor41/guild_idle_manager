@@ -210,29 +210,32 @@ test("market sale estimate validates integer bounds and preserves server-side st
   assert.equal(priceUnavailable.total.textContent, "Preço total indisponível.");
 });
 
-test("dock offer totals use the server unit price and validate available stock", () => {
+test("dock totals block proven gold shortfalls without treating unknown gold as zero", () => {
   const update = mainSource.match(/^function updateDockPurchaseEstimate\(form\) \{[\s\S]*?^\}/m)?.[0];
   const initialize = mainSource.match(/^function initializeDockPurchaseEstimates\(root = document\) \{[\s\S]*?^\}/m)?.[0];
   assert.ok(update && initialize);
   const helpers = new Function(`${update}\n${initialize}\nreturn {updateDockPurchaseEstimate, initializeDockPurchaseEstimates};`)();
 
-  function makeOffer({ quantity = "1", stock = "4", disabled = false } = {}) {
+  function makeOffer({ quantity = "1", stock = "4", disabled = false, goldKnown = "false", goldBalance = "", unitPrice = "148" } = {}) {
     const input = { value: quantity, min: "1", max: stock, step: "1" };
     const total = { textContent: "" };
     const button = { disabled };
+    const affordability = { textContent: "" };
     const form = {
-      dataset: { unitPrice: "148" },
+      dataset: { unitPrice, goldKnown, goldBalance, dockStockDisabled: String(disabled) },
       querySelector(selector) {
-        return ({ "[data-dock-quantity]": input, "[data-dock-total]": total, "[data-dock-buy]": button })[selector] || null;
+        return ({ "[data-dock-quantity]": input, "[data-dock-total]": total, "[data-dock-buy]": button, "[data-dock-affordability]": affordability })[selector] || null;
       },
     };
-    return { form, input, total, button };
+    return { form, input, total, button, affordability };
   }
 
   const direct = makeOffer();
   const document = { querySelectorAll: (selector) => selector === "[data-dock-buy-form]" ? [direct.form] : [] };
   helpers.initializeDockPurchaseEstimates(document);
   assert.equal(direct.total.textContent, "Total: 148 ouro");
+  assert.equal(direct.button.disabled, false, "unknown gold stays distinct from a known zero balance");
+  assert.match(direct.affordability.textContent, /Saldo de ouro indisponível/);
   direct.input.value = "2";
   helpers.updateDockPurchaseEstimate(direct.form);
   assert.equal(direct.total.textContent, "Total: 296 ouro");
@@ -240,6 +243,21 @@ test("dock offer totals use the server unit price and validate available stock",
   helpers.updateDockPurchaseEstimate(direct.form);
   assert.equal(direct.button.disabled, true);
   assert.match(direct.total.textContent, /quantidade disponível/);
+
+  const zeroGold = makeOffer({ goldKnown: "true", goldBalance: "0" });
+  helpers.initializeDockPurchaseEstimates({ querySelectorAll: () => [zeroGold.form] });
+  assert.equal(zeroGold.button.disabled, true);
+  assert.equal(zeroGold.affordability.textContent, "Faltam 148 ouro para esta quantidade.");
+
+  const exactGold = makeOffer({ goldKnown: "true", goldBalance: "296" });
+  helpers.initializeDockPurchaseEstimates({ querySelectorAll: () => [exactGold.form] });
+  exactGold.input.value = "2";
+  helpers.updateDockPurchaseEstimate(exactGold.form);
+  assert.equal(exactGold.button.disabled, false, "exact gold covers the selected quantity");
+  exactGold.input.value = "3";
+  helpers.updateDockPurchaseEstimate(exactGold.form);
+  assert.equal(exactGold.button.disabled, true);
+  assert.equal(exactGold.affordability.textContent, "Faltam 148 ouro para esta quantidade.");
 
   const unavailable = makeOffer({ quantity: "1", stock: "0", disabled: true });
   helpers.initializeDockPurchaseEstimates({ querySelectorAll: () => [unavailable.form] });

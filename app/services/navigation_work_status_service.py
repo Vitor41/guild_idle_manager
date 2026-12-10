@@ -15,6 +15,7 @@ from app.models.guild import Guild
 from app.models.gathering import GatheringAssignment
 from app.models.market import MarketSale
 from app.models.mission import MissionRun
+from app.models.mercenary import Mercenary
 from app.models.regional import (
     RegionalCycle,
     RegionalEvent,
@@ -24,6 +25,7 @@ from app.models.regional import (
     RegionalOffer,
 )
 from app.services.regional_cycle_service import CYCLE_SECONDS, REGIONS
+from app.services.regional_preparation_service import annotate_prepared_team, prepared_team_member_ids
 from app.models.salvage import GuildSalvageJob
 from app.models.workshop import SupplyWorkshopJob
 
@@ -51,6 +53,10 @@ READY_LABELS = {
     "professions": ("treinamento pronto para concluir", "treinamentos prontos para concluir"),
     "regional": ("preparação pronta para iniciar", "preparações prontas para iniciar"),
     "regional_events": ("evento pronto para ação", "eventos prontos para ação"),
+}
+
+BLOCKED_LABELS = {
+    "regional": ("preparo concluído; início indisponível", "preparos concluídos; início indisponível"),
 }
 
 
@@ -262,6 +268,44 @@ def _regional_preparation_row(campaign_id: str, guild_id: int, now: datetime):
     )
 
 
+def _regional_preparation_blocked_count(db: Session, campaign_id: str, guild_id: int, now: datetime) -> int:
+    state_id = select(RegionalGuildState.id).where(
+        RegionalGuildState.campaign_id == campaign_id,
+        RegionalGuildState.guild_id == guild_id,
+    ).scalar_subquery()
+    completed_offers = list(db.scalars(select(RegionalOffer).where(
+        RegionalOffer.campaign_id == campaign_id,
+        RegionalOffer.reserved_by_guild_state_id == state_id,
+        RegionalOffer.status == "supply_preparing",
+        or_(
+            RegionalOffer.supply_prepared_at_utc.is_not(None),
+            RegionalOffer.supply_preparation_ends_at_utc <= now,
+        ),
+    )))
+    if not completed_offers:
+        return 0
+
+    member_ids: set[str] = set()
+    for offer in completed_offers:
+        ids, valid = prepared_team_member_ids(offer)
+        if valid and offer.supply_preparation_started_at_utc is not None:
+            member_ids.update(ids)
+    status_by_id = {
+        str(member.id): member.status
+        for member in db.scalars(select(Mercenary).where(
+            Mercenary.guild_id == guild_id,
+            Mercenary.id.in_([int(value) for value in member_ids]),
+        ))
+    } if member_ids else {}
+
+    blocked = 0
+    for offer in completed_offers:
+        annotate_prepared_team(db, guild_id, offer, mercenary_status_by_id=status_by_id)
+        if offer.supply_preparation_started_at_utc is not None and not offer.prepared_team_can_start:
+            blocked += 1
+    return blocked
+
+
 def _regional_event_row(campaign_id: str, guild_id: int, now: datetime, ready_portal_count: int):
     home_code = case(
         *[(CampaignMetadata.home_region == name, code) for code, name in REGIONS],
@@ -392,7 +436,7 @@ def _startable_portal_count(db: Session, campaign_id: str, guild_id: int, now: d
     return ready
 
 
-def _accessible_status(menu: str, active_count: int, ready_count: int) -> str:
+def _accessible_status(menu: str, active_count: int, ready_count: int, blocked_count: int = 0) -> str:
     name = MENU_LABELS[menu]
     parts: list[str] = []
     if ready_count:
@@ -400,6 +444,9 @@ def _accessible_status(menu: str, active_count: int, ready_count: int) -> str:
         parts.append(f"{ready_count} {singular if ready_count == 1 else plural}")
     if active_count:
         parts.append(f"{active_count} em andamento")
+    if blocked_count:
+        singular, plural = BLOCKED_LABELS.get(menu, ("ação bloqueada", "ações bloqueadas"))
+        parts.append(f"{blocked_count} {singular if blocked_count == 1 else plural}")
     return f"{name}: " + "; ".join(parts)
 
 
@@ -430,14 +477,21 @@ def _get_navigation_work_status(
         ))
 
     work = union_all(*rows).subquery()
+    regional_blocked = (
+        _regional_preparation_blocked_count(db, campaign_id, guild_id, timestamp)
+        if campaign_id else 0
+    )
     result: dict[str, dict[str, int | str]] = {}
     for menu, active_value, ready_value in db.execute(select(work.c.menu, work.c.active, work.c.ready)):
         active_count, ready_count = int(active_value or 0), int(ready_value or 0)
+        blocked_count = min(ready_count, regional_blocked) if menu == "regional" else 0
+        ready_count -= blocked_count
         result[menu] = {
             "active": active_count,
             "ready": ready_count,
-            "state": "ready" if ready_count else "active" if active_count else "none",
-            "label": _accessible_status(menu, active_count, ready_count),
+            "blocked": blocked_count,
+            "state": "ready" if ready_count else "active" if active_count else "blocked" if blocked_count else "none",
+            "label": _accessible_status(menu, active_count, ready_count, blocked_count),
         }
     if campaign_id and "regional_events" in result:
         result["regional_events"]["review_token"] = regional_events_review_token(

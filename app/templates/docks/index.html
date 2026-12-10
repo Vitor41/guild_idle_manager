@@ -16,7 +16,7 @@
           <header><span class="card-icon" aria-hidden="true">&#9875;</span><div><p class="eyebrow">{{ merchant_type_labels.get(visit.merchant.merchant_type, 'Comércio rotativo') }}</p><h2>{{ clean_generated_name(visit.merchant.name) }}</h2><small>Doca {{ loop.index }} · Tempo restante da rotação: <time data-ends-at="{{ rotation.ends_at_iso }}">Calculando...</time></small></div></header>
           <div class="dock-offers">
             {% for offer in visit.offers %}
-              <article class="dock-offer rarity-{{ offer.item_template.rarity }}">
+              <article class="dock-offer rarity-{{ offer.item_template.rarity }}" data-dock-offer>
                 <div class="dock-offer__item">
                   <div class="asset-placeholder item-icon-frame dock-offer__icon" data-desktop-item-group="{{ offer.item_template.icon_group or '' }}" data-desktop-item-slot="{{ offer.item_template.equipment_slot or '' }}" data-desktop-item-family="{{ offer.item_template.material_family or '' }}">{% if offer_icon_paths.get(offer.id) %}<img class="asset-icon item-icon-img" src="{{ url_for('static', path=offer_icon_paths[offer.id]) }}" alt="">{% else %}◇{% endif %}</div>
                   <div class="dock-offer__details">
@@ -37,11 +37,13 @@
                     {% elif offer.item_template.description %}<p class="note dock-offer-description">{{ offer.item_template.description }}</p>{% endif %}
                   </div>
                 </div>
-                <form method="post" action="/docks/offers/{{ offer.id }}/buy" class="buy-form" data-dock-buy-form data-unit-price="{{ offer.unit_price }}">
+                {% set dock_gold_known = resources is not none and resources.gold is not none %}
+                <form method="post" action="/docks/offers/{{ offer.id }}/buy" class="buy-form" data-dock-buy-form data-unit-price="{{ offer.unit_price }}" data-gold-known="{{ 'true' if dock_gold_known else 'false' }}" data-gold-balance="{{ resources.gold if dock_gold_known else '' }}" data-dock-stock-disabled="{{ 'true' if offer.remaining_stock < 1 else 'false' }}">
                   <label for="dock-quantity-{{ offer.id }}">Quantidade</label>
                   <input id="dock-quantity-{{ offer.id }}" type="number" name="quantity" min="1" step="1" max="{{ offer.remaining_stock }}" value="1" required aria-label="Quantidade de {{ clean_generated_name(offer.item_template.name) }} para comprar" data-dock-quantity {% if offer.item_template.item_type == 'equipment' %}readonly{% endif %}>
-                  <button type="submit" data-dock-buy {% if offer.remaining_stock < 1 %}disabled{% endif %}>Comprar</button>
                   <output class="dock-buy-total" for="dock-quantity-{{ offer.id }}" data-dock-total role="status" aria-live="polite">Total: {{ offer.unit_price }} ouro</output>
+                  <p data-dock-affordability role="status" aria-live="polite">{% if not dock_gold_known %}Saldo de ouro indisponível; a compra será validada pelo servidor.{% elif resources.gold < offer.unit_price %}Faltam {{ offer.unit_price - resources.gold }} ouro para comprar uma unidade.{% else %}Saldo suficiente para uma unidade.{% endif %}</p>
+                  <button type="submit" data-dock-buy {% if offer.remaining_stock < 1 or (dock_gold_known and resources.gold < offer.unit_price) %}disabled{% endif %}>Comprar</button>
                 </form>
               </article>
             {% else %}<p class="note">Esta doca chegou sem estoque compatível.</p>{% endfor %}

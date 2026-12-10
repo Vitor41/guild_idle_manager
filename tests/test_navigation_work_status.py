@@ -239,8 +239,8 @@ class NavigationWorkStatusTests(unittest.TestCase):
         self.db.add_all([state_a, state_b])
         self.db.flush()
 
-        def offer(campaign_id, cycle, state, slot, ends_in_seconds):
-            return RegionalOffer(
+        def offer(campaign_id, cycle, state, slot, ends_in_seconds, prepared_member_id=None):
+            row = RegionalOffer(
                 campaign_id=campaign_id, cycle_id=cycle.id, cycle_number=1,
                 region_code="north", offer_type="contract", slot=slot,
                 rank="E", name_snapshot=f"Oferta {campaign_id}-{slot}",
@@ -252,12 +252,20 @@ class NavigationWorkStatusTests(unittest.TestCase):
                 supply_preparation_ends_at_utc=self.now + timedelta(seconds=ends_in_seconds),
                 supply_prepared_at_utc=self.now if ends_in_seconds <= 0 else None,
             )
+            self.db.add(row)
+            self.db.flush()
+            if prepared_member_id is not None:
+                row.supply_preparation_snapshot_json = json.dumps({
+                    "schema": 1,
+                    "supply": "regional_group_supply",
+                    "prepared_for_offer_id": row.id,
+                    "mercenary_ids": [prepared_member_id],
+                })
+            return row
 
-        self.db.add_all([
-            offer("campaign-a", cycles[0], state_a, 1, 60),
-            offer("campaign-a", cycles[0], state_a, 2, -1),
-            offer("campaign-b", cycles[1], state_b, 1, -1),
-        ])
+        offer("campaign-a", cycles[0], state_a, 1, 60)
+        offer("campaign-a", cycles[0], state_a, 2, -1, self.worker.id)
+        offer("campaign-b", cycles[1], state_b, 1, -1, self.other_worker.id)
         self.db.flush()
 
         result = get_navigation_work_status(
@@ -265,7 +273,63 @@ class NavigationWorkStatusTests(unittest.TestCase):
         )
         self.assertEqual(result["regional"]["active"], 1)
         self.assertEqual(result["regional"]["ready"], 1)
+        self.assertEqual(result["regional"]["blocked"], 0)
         self.assertEqual(result["regional"]["state"], "ready")
+
+    def test_completed_regional_preparation_with_unavailable_frozen_member_is_blocked_not_ready(self):
+        cycle = RegionalCycle(
+            campaign_id="campaign-a", cycle_number=2,
+            starts_at_utc=self.now - timedelta(hours=1), ends_at_utc=self.now + timedelta(hours=1),
+            seed="prepared-team-blocked", rules_version="test",
+        )
+        self.db.add(cycle)
+        self.db.flush()
+        state = RegionalGuildState(
+            campaign_id="campaign-a", region_code="north", slot=1, guild_id=self.guild.id,
+            name="Guilda A", profile="player", archetype="balanced",
+        )
+        self.db.add(state)
+        self.worker.status = "mission"
+        self.db.flush()
+        offer = RegionalOffer(
+            campaign_id="campaign-a", cycle_id=cycle.id, cycle_number=2,
+            region_code="north", offer_type="contract", slot=1,
+            rank="E", name_snapshot="Contrato QA", recommended_level_snapshot=1,
+            recommended_power_snapshot=1, duration_seconds_snapshot=60,
+            gold_reward_snapshot=1, xp_reward_snapshot=1, success_chance_snapshot=50,
+            status="supply_preparing", reserved_by_guild_state_id=state.id,
+            supply_preparation_started_at_utc=self.now - timedelta(hours=1),
+            supply_preparation_ends_at_utc=self.now - timedelta(minutes=1),
+            supply_prepared_at_utc=self.now - timedelta(minutes=1),
+        )
+        self.db.add(offer)
+        self.db.flush()
+        offer.supply_preparation_snapshot_json = json.dumps({
+            "schema": 1,
+            "supply": "regional_group_supply",
+            "prepared_for_offer_id": offer.id,
+            "mercenary_ids": [self.worker.id],
+        })
+        self.db.flush()
+
+        statements = []
+        def capture_statements(_conn, _cursor, statement, _parameters, _context, _many):
+            statements.append(statement.lstrip().split(None, 1)[0].upper())
+
+        event.listen(self.engine, "before_cursor_execute", capture_statements)
+        try:
+            result = get_navigation_work_status(self.db, self.guild.id, campaign_id="campaign-a", now=self.now)
+        finally:
+            event.remove(self.engine, "before_cursor_execute", capture_statements)
+
+        regional = result["regional"]
+        self.assertEqual(regional["active"], 0)
+        self.assertEqual(regional["ready"], 0)
+        self.assertEqual(regional["blocked"], 1)
+        self.assertEqual(regional["state"], "blocked")
+        self.assertIn("início indisponível", regional["label"])
+        self.assertNotIn("pronta para iniciar", regional["label"])
+        self.assertFalse(set(statements) & {"INSERT", "UPDATE", "DELETE"})
 
     def test_regional_event_indicator_is_campaign_scoped_and_read_only(self):
         campaign = self.db.get(CampaignMetadata, "campaign-a")

@@ -623,12 +623,18 @@ def get_available_equipment_for_mercenary(
     equipped_items = list_equipment_for_mercenary(db, guild_id, mercenary.id)
     available: list[GuildItemInstance] = []
     for item in list_available_item_instances_by_guild(db, guild_id):
+        if item.item_template.item_type != "equipment":
+            continue
         compatible, restriction_label = can_class_equip_item(mercenary, item.item_template)
         if item.required_level > mercenary.level or not compatible:
             continue
         item.class_restriction_label = restriction_label
-        item.equipment_power_score = get_item_power_score(item)
         slot = normalize_equipment_slot(item.equipment_slot)
+        if slot == "off_hand" and not can_use_off_hand_weapon(mercenary):
+            continue
+        if slot == "shield" and not can_use_shield(mercenary):
+            continue
+        item.equipment_power_score = get_item_power_score(item)
         comparable_slots = {"off_hand", "shield"} if slot in {"off_hand", "shield"} else {slot}
         current = [equipped for equipped in equipped_items if normalize_equipment_slot(equipped.equipment_slot) in comparable_slots]
         current_item = min(current, key=get_item_power_score) if len(current) >= get_slot_capacity(slot) else None
@@ -637,6 +643,11 @@ def get_available_equipment_for_mercenary(
         item.comparison_current_name = clean_generated_name(current_item.item_template.name) if current_item else None
         item.replacement_required = get_slot_capacity(slot) > 1 and len(current) >= get_slot_capacity(slot)
         item.replacement_candidate_ids = [int(equipped.id) for equipped in current] if item.replacement_required else []
+        item.occupied_slot_count = len(current)
+        item.slot_capacity = get_slot_capacity(slot)
+        item.auto_replacement_item_id = int(current[0].id) if current and get_slot_capacity(slot) == 1 else None
+        item.auto_replacement_item_name = clean_generated_name(current[0].item_template.name) if item.auto_replacement_item_id else None
+        item.auto_replacement_slot_label = get_equipment_slot_label(current[0].equipment_slot) if item.auto_replacement_item_id else None
         available.append(item)
     return available
 

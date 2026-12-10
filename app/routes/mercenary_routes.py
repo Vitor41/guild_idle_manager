@@ -49,11 +49,43 @@ def _safe_equipment_error(value: object) -> str:
     return cleaned[:240] or "Não foi possível equipar este item."
 
 
-def _equipment_error_redirect(request: Request, mercenary_id: int, error: object) -> RedirectResponse:
-    query = urlencode({
+def _preserved_equipment_selection(context: dict[str, object], item_value: object, replacement_value: object):
+    try:
+        item_id = int(str(item_value))
+    except (TypeError, ValueError):
+        return None, None
+    if item_id <= 0:
+        return None, None
+    available = context.get("available_equipment", [])
+    selected = next((item for item in available if int(item.id) == item_id), None)
+    if selected is None:
+        return None, None
+    if not getattr(selected, "replacement_required", False):
+        return item_id, None
+    try:
+        replacement_id = int(str(replacement_value))
+    except (TypeError, ValueError):
+        return item_id, None
+    valid_candidates = {int(candidate_id) for candidate_id in getattr(selected, "replacement_candidate_ids", [])}
+    return item_id, replacement_id if replacement_id in valid_candidates else None
+
+
+def _equipment_error_redirect(
+    request: Request,
+    mercenary_id: int,
+    error: object,
+    selected_item_id: int | None = None,
+    replacement_item_id: int | None = None,
+) -> RedirectResponse:
+    query_values = {
         "error": _safe_equipment_error(error),
         "diagnostic": _diagnostic_id_for_request(request),
-    })
+    }
+    if selected_item_id is not None:
+        query_values["selected_equipment"] = str(selected_item_id)
+    if replacement_item_id is not None:
+        query_values["replacement_equipment"] = str(replacement_item_id)
+    query = urlencode(query_values)
     return RedirectResponse(f"/mercenaries/{mercenary_id}?{query}", status_code=303)
 
 
@@ -129,6 +161,16 @@ def mercenary_detail(
     context = get_mercenary_detail_context(db, guild, mercenary_id)
     if context is None:
         return RedirectResponse("/mercenaries", status_code=303)
+    selection = _preserved_equipment_selection(
+        context,
+        request.query_params.get("selected_equipment") if request.query_params.get("error") else None,
+        request.query_params.get("replacement_equipment") if request.query_params.get("error") else None,
+    )
+    equipment_state_synced = request.query_params.get("equipment_sync") == "1"
+    message = (
+        "O estado do equipamento foi atualizado. Confira os itens disponíveis e os espaços antes de confirmar novamente."
+        if equipment_state_synced else request.query_params.get("message")
+    )
     return templates.TemplateResponse(
         request=request,
         name="mercenaries/detail.html",
@@ -137,8 +179,11 @@ def mercenary_detail(
             "guild": guild,
             "resources": resources,
             "error": request.query_params.get("error"),
-            "message": request.query_params.get("message"),
+            "message": message,
+            "equipment_state_synced": equipment_state_synced,
             "diagnostic_id": _safe_query_diagnostic_id(request),
+            "selected_equipment_item_id": selection[0],
+            "selected_replacement_item_id": selection[1],
             **context,
         },
     )
@@ -178,7 +223,15 @@ async def equip(
                 return RedirectResponse(f"/mercenaries?{query}", status_code=303)
             return RedirectResponse("/mercenaries", status_code=303)
         if request.app.state.app_mode == "desktop":
-            return _equipment_error_redirect(request, mercenary_id, error)
+            selected_item_id, replacement_item_id = _preserved_equipment_selection(
+                context, form.get("item_instance_id"), form.get("replacement_item_instance_id"),
+            )
+            return _equipment_error_redirect(
+                request, mercenary_id, error, selected_item_id, replacement_item_id,
+            )
+        selected_item_id, replacement_item_id = _preserved_equipment_selection(
+            context, form.get("item_instance_id"), form.get("replacement_item_instance_id"),
+        )
         return templates.TemplateResponse(
             request=request,
             name="mercenaries/detail.html",
@@ -188,6 +241,8 @@ async def equip(
                 "resources": resources,
                 "error": str(error),
                 "message": None,
+                "selected_equipment_item_id": selected_item_id,
+                "selected_replacement_item_id": replacement_item_id,
                 **context,
             },
             status_code=400,

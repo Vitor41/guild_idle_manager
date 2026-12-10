@@ -174,6 +174,23 @@ class Stage5RuntimeValidationTests(unittest.TestCase):
                 equipment_service.unequip_item(self.db, self.guild.id, mercenary.id, second.id)
                 equipment_service.unequip_item(self.db, self.guild.id, mercenary.id, third.id)
 
+    def test_available_equipment_excludes_offhand_and_shields_rejected_by_weapon_profile(self):
+        mercenary = self.members[0]
+        mercenary.mercenary_class.allowed_weapon_profile = "staff"
+        main_hand = self._make_equipment_instance("main_hand", 0, bonus_power=5)
+        off_hand = self._make_equipment_instance("off_hand", 0, bonus_power=5)
+        shield = self._make_equipment_instance("shield", 0, bonus_power=5)
+
+        available_ids = {
+            item.id for item in equipment_service.get_available_equipment_for_mercenary(
+                self.db, self.guild.id, mercenary,
+            )
+        }
+
+        self.assertIn(main_hand.id, available_ids)
+        self.assertNotIn(off_hand.id, available_ids)
+        self.assertNotIn(shield.id, available_ids)
+
     def test_ineligible_or_foreign_item_cannot_change_current_equipment(self):
         mercenary = self.members[0]
         equipped = self._make_equipment_instance("main_hand", 0, bonus_power=15)

@@ -49,6 +49,7 @@ from app.services.regional_event_service import (
     build_portal_boss_snapshot,
     portal_spawn_status_for_region,
 )
+from app.services.regional_preparation_service import annotate_prepared_team
 from app.services.evolution_art_service import get_evolution_art_context
 from app.services.supply_preparation_service import estimate_drop_sale_value, guild_gold, quote_supply, regional_kit_quote
 from app.services.display_service import clean_generated_name, rarity_label, RARITY_LABELS
@@ -89,7 +90,7 @@ def _portal_action_blocker(db, campaign, event, player_state, now: datetime) -> 
     return None
 
 
-def _regional_offer_rebellion_access(db, campaign, guild_id: int, offer: RegionalOffer, now: datetime):
+def _regional_offer_rebellion_access(db, campaign, guild_id: int, offer: RegionalOffer, now: datetime, *, expire: bool = True):
     """Return (event, reason); home offers need no rebellion, external offers do."""
     from app.services.regional_cycle_service import get_current_player_regional_guild
 
@@ -97,7 +98,8 @@ def _regional_offer_rebellion_access(db, campaign, guild_id: int, offer: Regiona
         return None, "Oferta indisponível."
     is_home_offer = offer.region_code == _regional_home_code(campaign)
     current = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
-    expire_due_events(db, campaign.campaign_id, current)
+    if expire:
+        expire_due_events(db, campaign.campaign_id, current)
     event = db.scalar(select(RegionalEvent).where(
         RegionalEvent.campaign_id == campaign.campaign_id,
         RegionalEvent.event_type == "rebellion",
@@ -325,67 +327,7 @@ def _annotate_supply_preparation(offer: RegionalOffer, now: datetime) -> None:
 
 
 def _annotate_prepared_team(db, guild_id: int, offer: RegionalOffer) -> None:
-    offer.prepared_mercenary_ids = []
-    offer.unavailable_prepared_mercenaries = []
-    offer.prepared_team_valid = True
-    offer.prepared_team_available = True
-    offer.prepared_team_can_start = True
-    offer.prepared_team_issue = ""
-    if offer.supply_preparation_started_at_utc is None:
-        return
-
-    try:
-        snapshot = json.loads(offer.supply_preparation_snapshot_json or "{}")
-    except (TypeError, json.JSONDecodeError):
-        snapshot = None
-    if (
-        not isinstance(snapshot, dict)
-        or snapshot.get("schema") != 1
-        or snapshot.get("supply") != "regional_group_supply"
-        or snapshot.get("prepared_for_offer_id") != offer.id
-        or not isinstance(snapshot.get("mercenary_ids"), list)
-        or not snapshot["mercenary_ids"]
-    ):
-        offer.prepared_team_valid = False
-        offer.prepared_team_available = False
-        offer.prepared_team_can_start = False
-        offer.prepared_team_issue = "Não foi possível confirmar a equipe do preparo. Atualize a Vigília antes de iniciar."
-        return
-
-    try:
-        ids = [str(int(value)) for value in snapshot["mercenary_ids"]]
-    except (TypeError, ValueError, OverflowError):
-        ids = []
-    if not ids or any(int(value) < 1 for value in ids) or len(ids) != len(set(ids)):
-        offer.prepared_team_valid = False
-        offer.prepared_team_available = False
-        offer.prepared_team_can_start = False
-        offer.prepared_team_issue = "Não foi possível confirmar a equipe do preparo. Atualize a Vigília antes de iniciar."
-        return
-
-    offer.prepared_mercenary_ids = sorted(ids, key=int)
-    mercenaries = list(db.scalars(select(Mercenary).where(
-        Mercenary.guild_id == guild_id,
-        Mercenary.id.in_([int(value) for value in offer.prepared_mercenary_ids]),
-    )))
-    mercenaries_by_id = {str(mercenary.id): mercenary for mercenary in mercenaries}
-    offer.unavailable_prepared_mercenaries = [
-        {
-            "id": mercenary_id,
-            "name": getattr(mercenaries_by_id.get(mercenary_id), "name", "Integrante preparado"),
-        }
-        for mercenary_id in offer.prepared_mercenary_ids
-        if (
-            mercenary_id not in mercenaries_by_id
-            or mercenaries_by_id[mercenary_id].status != "available"
-        )
-    ]
-    offer.prepared_team_available = not offer.unavailable_prepared_mercenaries
-    if offer.supply_preparation_ends_at_utc is None:
-        offer.prepared_team_issue = "O prazo do preparo está indisponível. Atualize a Vigília antes de iniciar."
-    elif offer.unavailable_prepared_mercenaries:
-        offer.prepared_team_issue = "Libere os integrantes preparados indisponíveis antes de iniciar."
-    offer.prepared_team_can_start = offer.prepared_team_available and not offer.prepared_team_issue
+    annotate_prepared_team(db, guild_id, offer)
 
 
 def _annotate_offer_drop_preview(db, offer: RegionalOffer) -> None:
@@ -598,6 +540,41 @@ def _initial_offer_supply_quote(db, guild, offer: RegionalOffer, available_gold:
     else:
         drops = list_active_drops_for_dungeon(db, offer.dungeon_template_id)
     return regional_kit_quote(db, guild.id, offer.rank, offer.success_chance_snapshot)
+
+
+@router.get("/offers/{offer_id}/preparation-status")
+def regional_preparation_status(
+    offer_id: int, db: DbSession,
+    current_user: User | None = Depends(get_current_player),
+    campaign: CampaignMetadata | None = Depends(get_current_campaign),
+):
+    if current_user is None or campaign is None:
+        return JSONResponse({}, status_code=401)
+    guild, _ = get_current_guild_context(db, current_user.id, sync_resources=False)
+    if guild is None:
+        return JSONResponse({}, status_code=404)
+    offer = db.scalar(select(RegionalOffer).join(
+        RegionalGuildState, RegionalGuildState.id == RegionalOffer.reserved_by_guild_state_id,
+    ).where(
+        RegionalOffer.id == offer_id,
+        RegionalOffer.campaign_id == campaign.campaign_id,
+        RegionalGuildState.campaign_id == campaign.campaign_id,
+        RegionalGuildState.guild_id == guild.id,
+        RegionalOffer.status == "supply_preparing",
+    ))
+    now = datetime.now(timezone.utc)
+    if offer is None or _regional_offer_rebellion_access(db, campaign, guild.id, offer, now, expire=False)[1]:
+        return JSONResponse({}, status_code=409)
+    _annotate_prepared_team(db, guild.id, offer)
+    ends = offer.supply_preparation_ends_at_utc
+    if ends is not None and ends.tzinfo is None:
+        ends = ends.replace(tzinfo=timezone.utc)
+    return JSONResponse({
+        "ready": ends is not None and now >= ends,
+        "available": offer.prepared_team_available,
+        "valid": offer.prepared_team_valid,
+        "can_start": offer.prepared_team_can_start,
+    }, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/offers/{offer_id}/supply-quote")

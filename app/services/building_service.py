@@ -1,6 +1,9 @@
+from datetime import datetime, timezone
 from math import ceil, floor
+from threading import Lock
 
-from sqlalchemy import select
+from sqlalchemy import literal, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.models.building import BuildingTemplate, GuildBuilding
@@ -32,6 +35,17 @@ from app.services.building_balance_service import (
     training_xp_bonus,
     warehouse_material_bonus,
 )
+
+
+_guild_building_seed_locks_guard = Lock()
+_guild_building_seed_locks: dict[tuple[str, int], Lock] = {}
+
+
+def _guild_building_seed_lock(db: Session, guild_id: int) -> Lock:
+    database_key = db.get_bind().url.render_as_string(hide_password=True)
+    key = (database_key, guild_id)
+    with _guild_building_seed_locks_guard:
+        return _guild_building_seed_locks.setdefault(key, Lock())
 
 
 INITIAL_BUILDING_TEMPLATES = [
@@ -160,15 +174,55 @@ def seed_initial_building_templates(db: Session) -> None:
 
 
 def ensure_guild_buildings(db: Session, guild_id: int) -> list[GuildBuilding]:
-    created_any = False
-    for template in list_active_building_templates(db):
-        if get_guild_building_by_template(db, guild_id, template.id):
-            continue
-        create_guild_building(db, guild_id, template.id)
-        created_any = True
-    if created_any:
-        db.commit()
-    return list_guild_buildings(db, guild_id)
+    # This helper is called at the start of page/context reads. The SQLite
+    # statement is atomic and idempotent, so concurrent first requests do not
+    # need a pre-commit that could accidentally confirm caller work before the
+    # seed succeeds. As before, a successful seed commits when it actually
+    # creates rows; callers must not use it inside a larger business transaction.
+    with _guild_building_seed_lock(db, guild_id):
+        if db.get_bind().dialect.name == "sqlite":
+            active_ids = set(db.scalars(select(BuildingTemplate.id).where(
+                BuildingTemplate.is_active.is_(True),
+            )).all())
+            existing_ids = set(db.scalars(select(GuildBuilding.building_template_id).where(
+                GuildBuilding.guild_id == guild_id,
+                GuildBuilding.building_template_id.in_(active_ids),
+            )).all()) if active_ids else set()
+            missing_ids = active_ids - existing_ids
+            if not missing_ids:
+                return list_guild_buildings(db, guild_id)
+
+            now = datetime.now(timezone.utc)
+            active_template_ids = select(
+                literal(guild_id),
+                BuildingTemplate.id,
+                literal(0),
+                literal(now),
+                literal(now),
+            ).where(
+                BuildingTemplate.is_active.is_(True),
+                BuildingTemplate.id.in_(missing_ids),
+            )
+            statement = sqlite_insert(GuildBuilding).from_select(
+                ["guild_id", "building_template_id", "level", "created_at", "updated_at"],
+                active_template_ids,
+            ).on_conflict_do_nothing(
+                index_elements=["guild_id", "building_template_id"],
+            )
+            result = db.execute(statement)
+            if result.rowcount:
+                db.commit()
+            return list_guild_buildings(db, guild_id)
+
+        created_any = False
+        for template in list_active_building_templates(db):
+            if get_guild_building_by_template(db, guild_id, template.id):
+                continue
+            create_guild_building(db, guild_id, template.id)
+            created_any = True
+        if created_any:
+            db.commit()
+        return list_guild_buildings(db, guild_id)
 
 
 def list_admin_buildings(db: Session) -> list[BuildingTemplate]:

@@ -11,6 +11,7 @@ class DesktopHttpSmokeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             script = r'''
 import gc, http.client, json, logging, os, re, socket, sqlite3, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -192,6 +193,8 @@ with tempfile.TemporaryDirectory() as data_dir:
             equipped_to_mercenary_id=None,
             equipment_slot="ring",
             required_level=1,
+            bonus_power=3,
+            bonus_rolls=[],
         )
         foreign_guild = Guild(campaign_id=None, name="Guilda externa do smoke", level=1)
         db.add(foreign_guild)
@@ -455,10 +458,10 @@ with tempfile.TemporaryDirectory() as data_dir:
         assert b'aria-labelledby="map-title"' in rendered_pages["/regional"]
         assert '<summary id="map-title">Estado das cinco regiões</summary>'.encode("utf-8") in rendered_pages["/regional"]
         assert b"data-check-local-update" in rendered_pages["/updates"]
-        assert b"<dd>0.11.0</dd>" in rendered_pages["/updates"]
+        assert b"<dd>0.12.0</dd>" in rendered_pages["/updates"]
         update_check_status, _update_check_location, update_check_body = request("/updates/check")
         assert update_check_status == 200 and b'"channel":"dev-local"' in update_check_body, update_check_body[:400]
-        assert b'"current_version":"0.11.0"' in update_check_body, update_check_body[:400]
+        assert b'"current_version":"0.12.0"' in update_check_body, update_check_body[:400]
         assert b'id="regional-portals"' in central_events_page
         assert b'id="regional-rebellions"' in central_events_page
         regional_events_nav = re.search(
@@ -486,6 +489,14 @@ with tempfile.TemporaryDirectory() as data_dir:
         assert b"FORTE FOR +12" in equipment_detail_page
         assert b"= +17 aplicado" in equipment_detail_page
         assert b"/static/js/equipment-details.js" in equipment_detail_page
+
+        double_slot_equipment_page = request(f"/mercenaries/{equipment_route_mercenary_id}")[2]
+        assert b"data-equipment-picker" in double_slot_equipment_page
+        assert b"name=\"item_instance_id\"" in double_slot_equipment_page
+        assert b"data-equipment-picker-review-button" in double_slot_equipment_page
+        assert b"name=\"replacement_item_instance_id\"" in double_slot_equipment_page
+        assert b"data-equipment-picker-confirm" in double_slot_equipment_page
+        assert b"Atributos: FOR +3" in double_slot_equipment_page
 
         def assert_equipment_error(location, expected_path, expected_reason):
             assert location, "equipment rejection should preserve a safe return location"
@@ -516,6 +527,20 @@ with tempfile.TemporaryDirectory() as data_dir:
             f"/mercenaries/{equipment_route_mercenary_id}",
             "Escolha qual equipamento deste slot deseja substituir.",
         )
+        slot_error_query = parse_qs(urlsplit(slot_failure_location).query)
+        assert slot_error_query.get("selected_equipment") == [str(equipment_route_free_item_id)]
+        restored_picker_page = request(slot_failure_location)[2]
+        restored_item_radio = re.search(
+            rb'<input id="equipment-choice-' + str(equipment_route_free_item_id).encode("ascii") + rb'"[^>]*>',
+            restored_picker_page,
+        )
+        assert restored_item_radio and b" checked" in restored_item_radio.group(0)
+        unapplied_sync_status, _unapplied_sync_location, unapplied_sync_page = request(
+            f"/mercenaries/{equipment_route_mercenary_id}?equipment_sync=1"
+        )
+        assert unapplied_sync_status == 200
+        assert b"Confira os itens dispon\xc3\xadveis e os espa\xc3\xa7os" in unapplied_sync_page
+        assert b'id="equipment-choice-' + str(equipment_route_free_item_id).encode("ascii") + b'"' in unapplied_sync_page
         with SessionLocal() as db:
             assert db.get(GuildItemInstance, equipment_route_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
@@ -603,7 +628,9 @@ with tempfile.TemporaryDirectory() as data_dir:
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
             assert db.get(GuildItemInstance, equipment_route_free_item_id).equipped_to_mercenary_id is None
 
-        success_status, success_location, _success_body = request(
+        # Deliberately discard the successful response to model a connection
+        # loss after commit; the client must re-read state instead of retrying.
+        request(
             equipment_route,
             method="POST",
             body=(
@@ -611,9 +638,13 @@ with tempfile.TemporaryDirectory() as data_dir:
                 f"&replacement_item_instance_id={equipment_route_equipped_item_id}"
             ),
         )
-        assert success_status == 303
-        assert urlsplit(success_location).path == f"/mercenaries/{equipment_route_mercenary_id}"
-        assert "error=" not in success_location
+        applied_sync_status, _applied_sync_location, applied_sync_page = request(
+            f"/mercenaries/{equipment_route_mercenary_id}?equipment_sync=1"
+        )
+        assert applied_sync_status == 200
+        assert b'data-equipment-action-result' in applied_sync_page
+        assert b"Confira os itens dispon\xc3\xadveis e os espa\xc3\xa7os" in applied_sync_page
+        assert b'id="equipment-choice-' + str(equipment_route_free_item_id).encode("ascii") + b'"' not in applied_sync_page
         with SessionLocal() as db:
             assert db.get(GuildItemInstance, equipment_route_equipped_item_id).equipped_to_mercenary_id is None
             assert db.get(GuildItemInstance, equipment_route_second_equipped_item_id).equipped_to_mercenary_id == equipment_route_mercenary_id
@@ -1734,7 +1765,7 @@ with tempfile.TemporaryDirectory() as data_dir:
             f"/regional/events?section=rebellions&selected_mercenary_id={reinforce_worker_id}",
         )
         selected_reinforcement = re.search(
-            rb'<label class="regional-team-member"><input[^>]*value="' + str(reinforce_worker_id).encode("ascii")
+            rb'<label class="regional-team-member" data-rarity="[^"]*"><input[^>]*value="' + str(reinforce_worker_id).encode("ascii")
             + rb'"[^>]*checked>.*?<strong data-reinforcement-badge="' + str(reinforce_worker_id).encode("ascii")
             + rb'">' + "Refor\u00e7o selecionado</strong></label>".encode("utf-8"),
             selected_central_body, re.S,
@@ -2374,6 +2405,42 @@ with tempfile.TemporaryDirectory() as data_dir:
         assert regional_macro_status == 200 and macro_class_icon_url.encode("utf-8") in regional_macro_body, (
             regional_macro_status, macro_class_icon_url,
         )
+
+        # Use a separate disposable profile at the end so the first regional
+        # page cannot change cycle timing or fixtures in the main smoke save.
+        close_campaign(app, saves, guard)
+        first_page_campaign = saves.create_campaign("Smoke primeira abertura", "Guilda primeira abertura")
+        open_campaign(app, saves, guard, first_page_campaign.campaign_id)
+        with SessionLocal() as db:
+            first_page_metadata = db.get(CampaignMetadata, first_page_campaign.campaign_id)
+            first_page_guild = db.query(Guild).filter_by(
+                campaign_id=first_page_campaign.campaign_id,
+            ).one()
+            # Materialize unrelated regional bootstrap state first, so this
+            # concurrency case isolates guild_buildings rather than racing a
+            # second first-use table at the same time.
+            ensure_campaign_world(db, first_page_metadata, first_page_guild)
+            from app.services.regional_cycle_service import advance_regional_world
+            advance_regional_world(db, first_page_metadata, first_page_guild)
+            db.commit()
+            assert db.query(GuildBuilding).filter_by(guild_id=first_page_guild.id).count() == 0
+        first_page_paths = ("/market", "/docks", "/buildings", "/regional")
+        first_page_barrier = threading.Barrier(len(first_page_paths))
+        def first_page_request(path):
+            first_page_barrier.wait(timeout=15)
+            return path, *request(path)
+        with ThreadPoolExecutor(max_workers=len(first_page_paths)) as pool:
+            first_page_results = list(pool.map(first_page_request, first_page_paths))
+        first_page_failures = [
+            (path, status, location, body[:500])
+            for path, status, location, body in first_page_results
+            if status != 200
+        ]
+        assert not first_page_failures, f"simultaneous first GETs must seed buildings once: {first_page_failures!r}"
+        with SessionLocal() as db:
+            building_count = db.query(GuildBuilding).filter_by(guild_id=first_page_guild.id).count()
+            template_count = db.query(BuildingTemplate).filter_by(is_active=True).count()
+            assert building_count == template_count, (building_count, template_count)
     finally:
         from app.desktop.lifecycle import close_campaign
         close_campaign(app, saves, guard)
@@ -2401,7 +2468,7 @@ with tempfile.TemporaryDirectory() as data_dir:
                 check=False,
             )
         lines = (result.stdout + result.stderr).splitlines()
-        diagnostic = "\n".join(line[:600] for line in lines[-60:])
+        diagnostic = "\n".join(line[:600] for line in lines[-120:])
         self.assertEqual(result.returncode, 0, diagnostic)
 
 

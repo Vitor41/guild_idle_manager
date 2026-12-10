@@ -66,12 +66,59 @@ window.initializeRegionalSupply = (root = document) => {
     const bar = progressBox.querySelector("progress");
     const status = progressBox.querySelector("strong");
     const form = progressBox.closest("form");
+    if (form && progressBox.dataset.preparationStatusUrl) {
+      form.dataset.preparationStatusUrl = progressBox.dataset.preparationStatusUrl;
+    }
     const supplyLabel = form?.querySelector("[data-supply-preparation-label]");
     const supplyRow = supplyLabel?.closest(".supply-preparation");
     const parseTimestamp = window.parseUtcTimestamp || ((value) => Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`));
     const startedAt = parseTimestamp(time?.dataset.startsAt || "");
     const endsAt = parseTimestamp(time?.dataset.endsAt || "");
     if (!time || !bar || !status || !Number.isFinite(endsAt)) return;
+    let lastCheck = -Infinity;
+    let checking = false;
+    let checkedAfterDeadline = false;
+    const reconcile = async (now) => {
+      const url = form?.dataset.preparationStatusUrl;
+      const afterDeadline = now >= endsAt;
+      if (!url || checking || (now - lastCheck < 15000 && (!afterDeadline || checkedAfterDeadline))) return;
+      lastCheck = now;
+      checkedAfterDeadline = afterDeadline;
+      checking = true;
+      try {
+        const response = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) throw new Error("Preparation status unavailable");
+        const state = await response.json();
+        if (![state.ready, state.available, state.valid, state.can_start].every((value) => typeof value === "boolean")) {
+          throw new Error("Invalid preparation status");
+        }
+        if (!afterDeadline && Date.now() >= endsAt) return;
+        form.dataset.preparedTeamAvailable = String(state.available);
+        form.dataset.preparedTeamValid = String(state.valid);
+        form.dataset.preparedTeamCanStart = String(state.can_start);
+        form.dataset.preparedSupplyReady = String(state.ready);
+      } catch {
+        form.dataset.preparedTeamCanStart = "false";
+        form.dataset.preparedSupplyReady = "false";
+      } finally {
+        checking = false;
+        if (!afterDeadline && Date.now() >= endsAt) {
+          form.dataset.preparedTeamCanStart = "false";
+          form.dataset.preparedSupplyReady = "false";
+          void reconcile(Date.now());
+        }
+        if (Date.now() >= endsAt) showCompleted();
+        syncPreparedStartButton(form);
+      }
+    };
+    const showCompleted = () => {
+      status.textContent = form?.dataset.preparedTeamCanStart === "true"
+        && (!form.dataset.preparationStatusUrl || form.dataset.preparedSupplyReady === "true")
+        ? "Preparação concluída · pronta para iniciar"
+        : form?.dataset.preparedTeamAvailable === "false"
+          ? "Preparação concluída · equipe indisponível"
+          : "Preparação concluída · início indisponível; atualize a Vigília";
+    };
     const updatePreparation = () => {
       const now = Date.now();
       const total = Number.isFinite(startedAt) ? Math.max(1, endsAt - startedAt) : 1;
@@ -80,15 +127,20 @@ window.initializeRegionalSupply = (root = document) => {
       bar.value = Math.floor((elapsed / total) * 100);
       if (remaining === 0) {
         bar.value = 100;
-        status.textContent = "Preparação concluída · pronta para iniciar";
+        if (form?.dataset.preparationStatusUrl && !checkedAfterDeadline) {
+          form.dataset.preparedSupplyReady = "false";
+          form.dataset.preparedTeamCanStart = "false";
+        }
+        showCompleted();
         time.textContent = "Concluída";
         if (supplyLabel) supplyLabel.textContent = "Preparação concluída";
         supplyRow?.classList.add("is-prepared");
         if (form) {
-          form.dataset.preparedSupplyReady = "true";
+          if (!form.dataset.preparationStatusUrl) form.dataset.preparedSupplyReady = "true";
           syncPreparedStartButton(form);
         }
-        return false;
+        void reconcile(now);
+        return Boolean(form?.dataset.preparationStatusUrl);
       }
       if (form) {
         form.dataset.preparedSupplyReady = "false";
@@ -99,11 +151,12 @@ window.initializeRegionalSupply = (root = document) => {
       const minutes = Math.floor((remaining % 3600) / 60);
       const seconds = remaining % 60;
       time.textContent = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+      void reconcile(now);
       return true;
     };
     updatePreparation();
     const timer = window.setInterval(() => {
-      if (!updatePreparation()) window.clearInterval(timer);
+      if (form?.isConnected === false || !updatePreparation()) window.clearInterval(timer);
     }, 1000);
   });
 

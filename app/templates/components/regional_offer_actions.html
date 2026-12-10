@@ -9,9 +9,9 @@
     <section class="regional-team-group regional-team-group--prepared" aria-labelledby="prepared-team-title-{{ offer.id }}">
       <h3 id="prepared-team-title-{{ offer.id }}">Equipe preparada</h3>
       <div class="regional-team-members">
-        {% for mercenary in offer.unavailable_prepared_mercenaries %}<div class="regional-team-unavailable"><span>{{ mercenary.name }}</span><strong>Indisponível</strong></div>{% endfor %}
+        {% for mercenary in offer.unavailable_prepared_mercenaries %}<div class="regional-team-unavailable" data-rarity="{{ mercenary.rarity or '' }}"><span>{{ mercenary.name }}</span><strong>Indisponível</strong></div>{% endfor %}
         {% for mercenary in available_mercenaries if mercenary.id|string in offer.prepared_mercenary_ids %}
-          <label class="regional-team-member is-prepared"><input type="checkbox" name="mercenary_ids" value="{{ mercenary.id }}" checked>{% if mercenary.class_icon_path %}<img src="{{ url_for('static', path=mercenary.class_icon_path) }}" width="36" height="36" alt="" aria-hidden="true" loading="lazy">{% else %}<span class="regional-team-class-fallback" aria-hidden="true">{{ mercenary.class_label[:1] }}</span>{% endif %}<span>{{ mercenary.name }} · nível {{ mercenary.level }}</span><strong>Preparado</strong></label>
+          <label class="regional-team-member is-prepared" data-rarity="{{ mercenary.rarity or '' }}"><input type="checkbox" name="mercenary_ids" value="{{ mercenary.id }}" checked>{% if mercenary.class_icon_path %}<img src="{{ url_for('static', path=mercenary.class_icon_path) }}" width="36" height="36" alt="" aria-hidden="true" loading="lazy">{% else %}<span class="regional-team-class-fallback" aria-hidden="true">{{ mercenary.class_label[:1] }}</span>{% endif %}<span>{{ mercenary.name }} · nível {{ mercenary.level }}</span><strong>Preparado</strong></label>
         {% else %}{% if not offer.unavailable_prepared_mercenaries %}<p>Nenhum integrante preparado está disponível.</p>{% endif %}{% endfor %}
       </div>
     </section>
@@ -20,14 +20,14 @@
       <div class="regional-team-members">
         {% for mercenary in available_mercenaries if mercenary.id|string not in offer.prepared_mercenary_ids %}
           {% set reinforcement_selected = mercenary.id|string in selected_start_ids %}
-          <label class="regional-team-member"><input type="checkbox" name="mercenary_ids" value="{{ mercenary.id }}"{% if reinforcement_selected %} checked{% endif %}>{% if mercenary.class_icon_path %}<img src="{{ url_for('static', path=mercenary.class_icon_path) }}" width="36" height="36" alt="" aria-hidden="true" loading="lazy">{% else %}<span class="regional-team-class-fallback" aria-hidden="true">{{ mercenary.class_label[:1] }}</span>{% endif %}<span>{{ mercenary.name }} · nível {{ mercenary.level }}</span><strong data-reinforcement-badge="{{ mercenary.id }}"{% if not reinforcement_selected %} hidden{% endif %}>Reforço selecionado</strong></label>
+          <label class="regional-team-member" data-rarity="{{ mercenary.rarity or '' }}"><input type="checkbox" name="mercenary_ids" value="{{ mercenary.id }}"{% if reinforcement_selected %} checked{% endif %}>{% if mercenary.class_icon_path %}<img src="{{ url_for('static', path=mercenary.class_icon_path) }}" width="36" height="36" alt="" aria-hidden="true" loading="lazy">{% else %}<span class="regional-team-class-fallback" aria-hidden="true">{{ mercenary.class_label[:1] }}</span>{% endif %}<span>{{ mercenary.name }} · nível {{ mercenary.level }}</span><strong data-reinforcement-badge="{{ mercenary.id }}"{% if not reinforcement_selected %} hidden{% endif %}>Reforço selecionado</strong></label>
         {% else %}<p>Nenhum reforço disponível.</p>{% endfor %}
       </div>
     </section>
   {% else %}
     <section class="regional-team-group regional-team-group--selection" aria-label="Equipe disponível">
       <div class="regional-team-members">
-        {% for mercenary in available_mercenaries %}<label class="regional-team-member"><input type="checkbox" name="mercenary_ids" value="{{ mercenary.id }}">{% if mercenary.class_icon_path %}<img src="{{ url_for('static', path=mercenary.class_icon_path) }}" width="36" height="36" alt="" aria-hidden="true" loading="lazy">{% else %}<span class="regional-team-class-fallback" aria-hidden="true">{{ mercenary.class_label[:1] }}</span>{% endif %}<span>{{ mercenary.name }} · nível {{ mercenary.level }}</span></label>
+        {% for mercenary in available_mercenaries %}<label class="regional-team-member" data-rarity="{{ mercenary.rarity or '' }}"><input type="checkbox" name="mercenary_ids" value="{{ mercenary.id }}">{% if mercenary.class_icon_path %}<img src="{{ url_for('static', path=mercenary.class_icon_path) }}" width="36" height="36" alt="" aria-hidden="true" loading="lazy">{% else %}<span class="regional-team-class-fallback" aria-hidden="true">{{ mercenary.class_label[:1] }}</span>{% endif %}<span>{{ mercenary.name }} · nível {{ mercenary.level }}</span></label>
         {% else %}<p>Nenhum mercenário disponível. Libere alguém de uma atividade para continuar.</p>{% endfor %}
       </div>
     </section>
@@ -50,8 +50,8 @@
   <input type="hidden" name="return_to" value="{{ return_to }}">
   {{ offer_team_fieldset(offer, available_mercenaries) }}
   {% if offer.supply_preparation_started_at_utc %}
-    <div class="supply-preparation-progress" role="status" aria-live="off">
-      <strong>{% if offer.supply_prepared_at_utc %}Preparação concluída · pronta para iniciar{% else %}Suprimento em preparo{% endif %}</strong>
+    <div class="supply-preparation-progress" role="status" aria-live="off" data-preparation-status-url="/regional/offers/{{ offer.id }}/preparation-status">
+      <strong>{% if offer.supply_prepared_at_utc %}{% if offer.prepared_team_can_start %}Preparação concluída · pronta para iniciar{% elif offer.unavailable_prepared_mercenaries %}Preparação concluída · equipe indisponível{% else %}Preparação concluída · início indisponível; atualize a Vigília{% endif %}{% else %}Suprimento em preparo{% endif %}</strong>
       <progress max="100" value="{{ offer.supply_preparation_progress_percent }}" aria-label="Progresso do preparo do suprimento">{{ offer.supply_preparation_progress_percent }}%</progress>
       {% if offer.supply_preparation_ends_at_iso %}<p>Tempo restante: <time data-starts-at="{{ utc_iso(offer.supply_preparation_started_at_utc) }}" data-ends-at="{{ offer.supply_preparation_ends_at_iso }}">calculando</time></p>{% endif %}
     </div>
@@ -63,11 +63,15 @@
     </span>
   </label>
   {% if offer.supply_preparation_started_at_utc %}
-    <button class="evolution-button evolution-button--primary" type="submit" name="supply_mode" value="prepared" data-ready-label="{{ action_verb }} com suprimento preparado" {% if not offer.supply_prepared_at_utc or not offer.prepared_team_can_start %}disabled{% endif %}>{% if offer.supply_prepared_at_utc %}{{ action_verb }} com suprimento preparado{% else %}Aguardando preparo{% endif %}</button>
-    <button class="evolution-button evolution-button--secondary" type="submit" name="supply_mode" value="none" data-start-without-supply{% if not offer.prepared_team_can_start %} disabled{% endif %}>{{ action_verb }} sem suprimento</button>
+    <div class="regional-supply-actions">
+      <button class="evolution-button evolution-button--primary" type="submit" name="supply_mode" value="prepared" data-ready-label="{{ action_verb }} com suprimento preparado" {% if not offer.supply_prepared_at_utc or not offer.prepared_team_can_start %}disabled{% endif %}>{% if offer.supply_prepared_at_utc %}{{ action_verb }} com suprimento preparado{% else %}Aguardando preparo{% endif %}</button>
+      <button class="evolution-button evolution-button--secondary" type="submit" name="supply_mode" value="none" data-start-without-supply{% if not offer.prepared_team_can_start %} disabled{% endif %}>{{ action_verb }} sem suprimento</button>
+    </div>
   {% else %}
-    <button class="evolution-button evolution-button--secondary" type="submit" formaction="/regional/offers/{{ offer.id }}/prepare" data-prepare-action disabled>Preparar suprimento</button>
-    <button class="evolution-button evolution-button--primary" type="submit" name="supply_mode" value="none" data-start-without-supply{% if not offer.prepared_team_can_start %} disabled{% endif %}>{{ action_verb }} sem suprimento</button>
+    <div class="regional-supply-actions">
+      <button class="evolution-button evolution-button--secondary" type="submit" formaction="/regional/offers/{{ offer.id }}/prepare" data-prepare-action disabled>Preparar suprimento</button>
+      <button class="evolution-button evolution-button--primary" type="submit" name="supply_mode" value="none" data-start-without-supply{% if not offer.prepared_team_can_start %} disabled{% endif %}>{{ action_verb }} sem suprimento</button>
+    </div>
   {% endif %}
 </form>
 {% endmacro %}

@@ -1,5 +1,13 @@
 # Histórico de alterações
 
+## 0.12.0 — Equipamentos e interface
+
+- Renova a seleção de equipamentos com prévia de troca e confirmação. Se houver perda de resposta, o jogo consulta o estado antes de permitir outra tentativa.
+- Compacta os controles do Mercado, das Docas e do Alojamento. As Docas mostram quanto ouro falta para a quantidade selecionada quando o saldo é conhecido.
+- Distingue preparo concluído de equipe apta a iniciar na Vigília e confirma a disponibilidade no servidor ao fim da contagem.
+- Explica a próxima tentativa de portal no Guia e na exportação Markdown, com exemplo numérico. A Central exibe o tempo restante do cooldown.
+- Corrige a criação concorrente de construções na primeira visita à campanha.
+
 ## 0.11.0 — Portais regionais e interface
 
 - Acrescenta portais nas novas regras regionais com chance-base de 8%, acréscimos por falhas elegíveis até 20% e bônus dos Exploradores até o limite total de 25%; preserva ciclos legados já materializados.

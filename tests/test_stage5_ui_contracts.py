@@ -234,7 +234,8 @@ class Stage5UiContractTests(unittest.TestCase):
         submit_catch = main.split('} catch (error) {', 1)[1].split('\n  }\n});', 1)[0]
         self.assertNotIn('form.submit()', submit_catch)
         self.assertRegex(base, r"main\.css.*?\?v=20\d{6}-\d+")
-        self.assertIn("/js/equipment-details.js') }}?v=20261125-2", base)
+        self.assertRegex(base, r"/js/main\.js.*?\?v=20261209-4")
+        self.assertIn("/js/equipment-details.js') }}?v=20261209-5", base)
 
     def test_gathering_assignment_feedback_and_accessible_offline_and_class_guides(self):
         gathering = self.read("app/templates/gathering/index.html")
@@ -295,7 +296,8 @@ class Stage5UiContractTests(unittest.TestCase):
         self.assertIn("window.parseUtcTimestamp", regional)
         self.assertIn("window.parseUtcTimestamp", supply)
         self.assertIn('utc_iso(cycle.ends_at_utc)', self.read("app/templates/regional/index.html"))
-        self.assertIn('utc_iso(offer.supply_preparation_started_at_utc)', self.read("app/templates/regional/index.html"))
+        regional_actions = self.read("app/templates/components/regional_offer_actions.html")
+        self.assertIn('utc_iso(offer.supply_preparation_started_at_utc)', regional_actions)
         self.assertIn("as_utc(event.priority_ends_at_utc).isoformat()", self.read("app/core/dependencies.py"))
 
     def test_offline_stamina_status_polls_live_preview_without_refresh(self):

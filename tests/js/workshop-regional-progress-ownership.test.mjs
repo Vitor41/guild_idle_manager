@@ -32,7 +32,7 @@ function makeProgressBox({ startsAt, endsAt, workshop = false }) {
   };
 }
 
-function makePage(nowMs) {
+function makePage(nowMs, { preparedTeamAvailable = true, preparedTeamCanStart = true, fetchStatus } = {}) {
   const intervals = [];
   const workshopBox = makeProgressBox({
     startsAt: "2026-11-25T12:00:00",
@@ -55,9 +55,9 @@ function makePage(nowMs) {
     dataset: {
       supplyQuoteUrl: "/regional/offers/1/supply-quote",
       preparedMercenaryIds: "worker-1",
-      preparedTeamAvailable: "true",
+      preparedTeamAvailable: String(preparedTeamAvailable),
       preparedTeamValid: "true",
-      preparedTeamCanStart: "true",
+      preparedTeamCanStart: String(preparedTeamCanStart),
     },
     addEventListener(type, listener) { formListeners[type] = listener; },
     querySelector(selector) {
@@ -79,6 +79,7 @@ function makePage(nowMs) {
   };
   workshopBox.node.closest = () => null;
   regionalBox.node.closest = (selector) => selector === "form" ? regionalForm : null;
+  if (fetchStatus) regionalBox.node.dataset.preparationStatusUrl = "/regional/offers/1/preparation-status";
   const boxes = [workshopBox.node, regionalBox.node];
   const document = {
     addEventListener() {},
@@ -91,6 +92,7 @@ function makePage(nowMs) {
     },
   };
   const context = vm.createContext({
+    fetch: fetchStatus,
     Date: class extends Date { static now() { return nowMs; } },
     document,
     window: {
@@ -120,8 +122,48 @@ function makePage(nowMs) {
       return [];
     },
   };
-  return { context, intervals, partialRoot, workshopBox, regionalBox, preparedButton, formListeners };
+  return { context, intervals, partialRoot, workshopBox, regionalBox, preparedButton, withoutSupplyButton, formListeners, checkbox,
+    setNow(value) { nowMs = value; } };
 }
+
+for (const outcome of ["ready", "blocked", "failed"]) {
+  test(`late pre-deadline response stays blocked until post-deadline reconciliation: ${outcome}`, async () => {
+    const end = Date.parse("2026-11-25T18:00:00Z");
+    const requests = [];
+    const page = makePage(end - 1000, {
+      fetchStatus: () => new Promise((resolve) => requests.push(resolve)),
+    });
+    page.context.window.initializeRegionalSupply(page.partialRoot);
+    page.setNow(end);
+    page.intervals[0].callback();
+    const reply = (ready, available) => ({ ok: true, json: async () => ({ ready, available, valid: true, can_start: available }) });
+    requests[0](reply(false, true));
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 2);
+    assert.equal(page.withoutSupplyButton.disabled, true);
+    assert.equal(page.preparedButton.disabled, true);
+    requests[1](outcome === "failed" ? { ok: false } : reply(true, outcome === "ready"));
+    await new Promise(setImmediate);
+    assert.equal(page.withoutSupplyButton.disabled, outcome !== "ready");
+    assert.equal(page.preparedButton.disabled, outcome !== "ready");
+    assert.equal(page.checkbox.checked, true);
+  });
+}
+
+test("at the deadline a stale available team stays blocked until the server responds", async () => {
+  let respond;
+  const page = makePage(Date.parse("2026-11-25T18:00:00Z"), {
+    fetchStatus: () => new Promise((resolve) => { respond = resolve; }),
+  });
+  page.context.window.initializeRegionalSupply(page.partialRoot);
+  assert.equal(page.preparedButton.disabled, true);
+  assert.equal(page.withoutSupplyButton.disabled, true);
+  respond({ ok: true, json: async () => ({ ready: true, available: false, valid: true, can_start: false }) });
+  await new Promise(setImmediate);
+  assert.equal(page.regionalBox.status.textContent, "Preparação concluída · equipe indisponível");
+  assert.equal(page.preparedButton.disabled, true);
+  assert.equal(page.withoutSupplyButton.disabled, true);
+});
 
 test("workshop and regional preparation timers keep their own progress on direct and partial initialization", () => {
   const start = Date.parse("2026-11-25T12:00:00Z");
@@ -143,4 +185,19 @@ test("workshop and regional preparation timers keep their own progress on direct
   assert.equal(page.regionalBox.bar.value, 100);
   assert.equal(page.regionalBox.status.textContent, "Preparação concluída · pronta para iniciar");
   assert.equal(page.preparedButton.disabled, false, "the prepared participation control follows the completed preparation");
+});
+
+test("completed preparation with an unavailable team does not claim start readiness", () => {
+  const start = Date.parse("2026-11-25T12:00:00Z");
+  const page = makePage(start + 6 * 60 * 60 * 1000, {
+    preparedTeamAvailable: false,
+    preparedTeamCanStart: false,
+  });
+
+  page.context.window.initializeRegionalSupply(page.partialRoot);
+
+  assert.equal(page.regionalBox.bar.value, 100);
+  assert.equal(page.regionalBox.status.textContent, "Preparação concluída · equipe indisponível");
+  assert.equal(page.preparedButton.disabled, true);
+  assert.equal(page.withoutSupplyButton.disabled, true);
 });
