@@ -176,11 +176,14 @@ def _skip_pywebview_early_webview_focus(webview_module=None) -> None:
 def _verified_update_handoff(
     installer_path: Path,
     parent_pid: int,
-    expected_version: str | None = None,
+    expected_version: str,
+    expected_sha256: str,
 ) -> None:
     """Wait for this app to exit, then open only the already verified Setup."""
     if os.name != "nt":
         raise RuntimeError("A instalação de releases só está disponível no Windows.")
+    if len(expected_sha256) != 64 or any(char not in "0123456789abcdefABCDEF" for char in expected_sha256):
+        raise ValueError("SHA256 esperado do Setup inválido.")
     installer = installer_path.resolve(strict=True)
     temp_root = Path(tempfile.gettempdir()).resolve()
     staging = installer.parent
@@ -232,6 +235,12 @@ function Write-SetupOutputToHandoffLog([string]$path, [string]$streamName) {
         }
     }
 }
+function Get-HandoffSha256([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $sha.Dispose(); $stream.Dispose() }
+}
 try {
     New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($handoffLockPath)) -Force | Out-Null
     try {
@@ -276,6 +285,9 @@ try {
     $env:GIM_SETUP_RESULT = $setupResult
     $env:GIM_SETUP_EXPECTED_LOCALAPPDATA = $expectedLocalAppData
     try {
+        if ((Get-HandoffSha256 $setup) -ine '__EXPECTED_SHA256__') {
+            throw 'O SHA256 do Setup diverge do manifesto verificado.'
+        }
         $process = Start-Process -FilePath $setup -WorkingDirectory $staging -PassThru -Wait -WindowStyle Normal `
             -RedirectStandardOutput $setupStdout -RedirectStandardError $setupStderr
     } finally {
@@ -404,6 +416,7 @@ try {
     )
     helper = helper.replace("__PID__", str(parent_pid))
     helper = helper.replace("__DATA_FOLDER__", desktop_data_folder())
+    helper = helper.replace("__EXPECTED_SHA256__", expected_sha256)
     helper = helper.replace("__PREVIOUS_VERSION__", APP_VERSION)
     from app.services.github_releases import read_installed_channel
 
@@ -526,10 +539,10 @@ def run() -> None:
 
         app.state.request_local_checkout_restart = request_local_checkout_restart
 
-        def request_verified_update_install(installer_path: Path, expected_version: str) -> None:
+        def request_verified_update_install(installer_path: Path, expected_version: str, expected_sha256: str) -> None:
             logging.info("Verified update install callback received: installer=%s", installer_path)
             try:
-                _verified_update_handoff(installer_path, os.getpid(), expected_version)
+                _verified_update_handoff(installer_path, os.getpid(), expected_version, expected_sha256)
             except Exception as exc:
                 logging.exception("Could not start the verified Setup handoff")
                 ctypes.windll.user32.MessageBoxW(

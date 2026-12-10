@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import base64
+import hashlib
 
 from app.desktop import launcher
 
@@ -125,7 +126,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             with patch.dict(os.environ, {"WINDIR": str(windows_dir), "LOCALAPPDATA": str(isolated_local_app_data)}), \
                  patch.object(launcher, "user_log_directory", return_value=test_logs), \
                  patch.object(launcher.subprocess, "Popen", side_effect=start_helper) as popen:
-                launcher._verified_update_handoff(installer, 1234, "0.6.2")
+                launcher._verified_update_handoff(installer, 1234, "0.6.2", hashlib.sha256(installer.read_bytes()).hexdigest())
 
             command = popen.call_args.args[0]
             helper = base64.b64decode(command[-1]).decode("utf-16le")
@@ -229,6 +230,19 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             self.assertIn("Simulated SmartScreen blocked Setup", handoff_log)
             self.assertIn(str(installer), handoff_log)
             self.assertTrue(installer.is_file(), "Failed handoff must preserve the verified Setup")
+            original = installer.read_bytes()
+            try:
+                installer.write_bytes(b"changed after preparation")
+                rejected = subprocess.run(
+                    [str(real_powershell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(simulated_file)],
+                    capture_output=True, text=True, check=False, env=isolated_environment,
+                )
+                self.assertEqual(rejected.returncode, 0, rejected.stderr)
+                log = (test_logs / "update-handoff.log").read_text(encoding="utf-8")
+                self.assertIn("SHA256 do Setup diverge", log.split("Simulated SmartScreen blocked Setup")[-1])
+                self.assertEqual(log.count("Simulated SmartScreen blocked Setup"), handoff_log.count("Simulated SmartScreen blocked Setup"))
+            finally:
+                installer.write_bytes(original)
 
             fake_setup = Path(windows_dir) / "simulated-setup.ps1"
             fake_setup.write_text(
@@ -374,7 +388,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
                  patch.object(launcher, "user_log_directory", return_value=test_logs), \
                  patch.object(launcher.subprocess, "Popen", side_effect=OSError("simulated helper failure")):
                 with self.assertRaisesRegex(OSError, "simulated helper failure"):
-                    launcher._verified_update_handoff(installer, 1234)
+                    launcher._verified_update_handoff(installer, 1234, "0.6.2", "a" * 64)
 
             handoff_log = (test_logs / "update-handoff.log").read_text(encoding="utf-8")
             self.assertIn("Launcher received verified Setup handoff", handoff_log)

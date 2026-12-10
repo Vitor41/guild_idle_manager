@@ -340,7 +340,7 @@ class LauncherWindow:
         try:
             from app.desktop.launcher import _verified_update_handoff
 
-            _verified_update_handoff(prepared.installer_path, os.getpid(), prepared.version)
+            _verified_update_handoff(prepared.installer_path, os.getpid(), prepared.version, prepared.asset_sha256)
             self.transfer_started = True
             self._set_state("Abrindo Setup validado…", "O launcher encerra agora. O instalador abrirá em janela visível e, ao terminar, mostrará a seleção de campanhas.", "status-progress")
             self.progress.configure(mode="indeterminate")
