@@ -92,6 +92,7 @@ window.initializeRegionalSupply = (root = document) => {
         if (![state.ready, state.available, state.valid, state.can_start].every((value) => typeof value === "boolean")) {
           throw new Error("Invalid preparation status");
         }
+        if (!afterDeadline && Date.now() >= endsAt) return;
         form.dataset.preparedTeamAvailable = String(state.available);
         form.dataset.preparedTeamValid = String(state.valid);
         form.dataset.preparedTeamCanStart = String(state.can_start);
@@ -101,6 +102,11 @@ window.initializeRegionalSupply = (root = document) => {
         form.dataset.preparedSupplyReady = "false";
       } finally {
         checking = false;
+        if (!afterDeadline && Date.now() >= endsAt) {
+          form.dataset.preparedTeamCanStart = "false";
+          form.dataset.preparedSupplyReady = "false";
+          void reconcile(Date.now());
+        }
         if (Date.now() >= endsAt) showCompleted();
         syncPreparedStartButton(form);
       }

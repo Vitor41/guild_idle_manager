@@ -122,7 +122,32 @@ function makePage(nowMs, { preparedTeamAvailable = true, preparedTeamCanStart = 
       return [];
     },
   };
-  return { context, intervals, partialRoot, workshopBox, regionalBox, preparedButton, withoutSupplyButton, formListeners };
+  return { context, intervals, partialRoot, workshopBox, regionalBox, preparedButton, withoutSupplyButton, formListeners, checkbox,
+    setNow(value) { nowMs = value; } };
+}
+
+for (const outcome of ["ready", "blocked", "failed"]) {
+  test(`late pre-deadline response stays blocked until post-deadline reconciliation: ${outcome}`, async () => {
+    const end = Date.parse("2026-11-25T18:00:00Z");
+    const requests = [];
+    const page = makePage(end - 1000, {
+      fetchStatus: () => new Promise((resolve) => requests.push(resolve)),
+    });
+    page.context.window.initializeRegionalSupply(page.partialRoot);
+    page.setNow(end);
+    page.intervals[0].callback();
+    const reply = (ready, available) => ({ ok: true, json: async () => ({ ready, available, valid: true, can_start: available }) });
+    requests[0](reply(false, true));
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 2);
+    assert.equal(page.withoutSupplyButton.disabled, true);
+    assert.equal(page.preparedButton.disabled, true);
+    requests[1](outcome === "failed" ? { ok: false } : reply(true, outcome === "ready"));
+    await new Promise(setImmediate);
+    assert.equal(page.withoutSupplyButton.disabled, outcome !== "ready");
+    assert.equal(page.preparedButton.disabled, outcome !== "ready");
+    assert.equal(page.checkbox.checked, true);
+  });
 }
 
 test("at the deadline a stale available team stays blocked until the server responds", async () => {
