@@ -56,6 +56,7 @@ var
   HandoffResult: String;
   PreviousTree: String;
   UpgradeCommitted: Boolean;
+  ReceiptFailed: Boolean;
 
 function GetFileAttributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -318,11 +319,17 @@ begin
     UpgradeCommitted := InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
        LoadStringFromFile(ExpandConstant('{app}\.gim-desktop-install.json'), Marker) and
        (Marker = StableMarker) and FileExists(ExpandConstant('{app}\GuildIdleManager.exe'));
-    if UpgradeCommitted and (HandoffResult <> '') and
-       (GetFileAttributes(HandoffResult) = MissingAttributes) then
-      if not SaveStringToFile(HandoffResult, 'SUCCESS|{#StableVersion}|' +
-        ExpandConstant('{app}') + '|' + ExpandConstant('{localappdata}'), False) then
-        Log('Não foi possível registrar o resultado da atualização.');
+    if UpgradeCommitted and (HandoffResult <> '') then
+    begin
+      ReceiptFailed := (GetFileAttributes(HandoffResult) <> MissingAttributes) or
+        not SaveStringToFile(HandoffResult, 'SUCCESS|{#StableVersion}|' +
+          ExpandConstant('{app}') + '|' + ExpandConstant('{localappdata}'), False);
+      if ReceiptFailed then
+      begin
+        UpgradeCommitted := False;
+        Log('Não foi possível registrar o resultado da atualização. Backup preservado em ' + PreviousTree);
+      end;
+    end;
   end;
 end;
 
@@ -332,6 +339,10 @@ var
   Attempt: Integer;
 begin
   if PreviousTree = '' then
+    Exit;
+  { Inno has already finalized its registration by ssDone. Preserve both trees
+    for recovery rather than restoring files under the new registration. }
+  if ReceiptFailed then
     Exit;
   if not InstallPathAllowed or not SafeInstalledTree(PreviousTree) then
   begin
