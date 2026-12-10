@@ -220,7 +220,7 @@ begin
 #endif
 end;
 
-function IsOlderManagedStable: Boolean;
+function IsOlderManagedStableTree(const Directory: String): Boolean;
 var
   Marker: AnsiString;
   Prefix, OldVersion: String;
@@ -228,12 +228,12 @@ var
   Parts: TArrayOfString;
 begin
   Result := False;
-  if not SafeInstalledTree(ExpandConstant('{app}')) then
+  if not SafeInstalledTree(Directory) then
     Exit;
-  if not FileExists(ExpandConstant('{app}\GuildIdleManager.exe')) or
-     not FileExists(ExpandConstant('{app}\unins000.exe')) then
+  if not FileExists(AddBackslash(Directory) + 'GuildIdleManager.exe') or
+     not FileExists(AddBackslash(Directory) + 'unins000.exe') then
     Exit;
-  if not LoadStringFromFile(ExpandConstant('{app}\.gim-desktop-install.json'), Marker) then
+  if not LoadStringFromFile(AddBackslash(Directory) + '.gim-desktop-install.json', Marker) then
     Exit;
   Prefix := '{"product":"org.guildidlemanager.desktop","channel":"stable","version":"';
   if (Copy(Marker, 1, Length(Prefix)) <> Prefix) or
@@ -262,8 +262,27 @@ begin
     ((OldMinor = NewMinor) and (OldPatch < NewPatch))));
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function IsOlderManagedStable: Boolean;
 begin
+  Result := IsOlderManagedStableTree(ExpandConstant('{app}'));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppPath, BackupPath: String;
+begin
+  AppPath := ExpandConstant('{app}');
+  BackupPath := AppPath + '.upgrade-backup';
+  if GetFileAttributes(BackupPath) <> MissingAttributes then
+  begin
+    if not InstallPathAllowed or (GetFileAttributes(AppPath) <> MissingAttributes) or
+       not IsOlderManagedStableTree(BackupPath) or not RenameFile(BackupPath, AppPath) then
+    begin
+      Result := 'Atualização anterior pendente. Verifique os caminhos preservados: ' +
+        AppPath + ' e ' + BackupPath;
+      Exit;
+    end;
+  end;
   Result := '';
   if not InstallPathAllowed then
     Result := 'O destino da instalação é inválido ou está redirecionado.'
@@ -329,7 +348,7 @@ begin
     Exit;
   end;
   AppPath := ExpandConstant('{app}');
-  FailedTree := AppPath + '.upgrade-failed';
+  FailedTree := AppPath + '.upgrade-failed-' + GetDateTimeString('yyyymmddhhnnsszzz', '', '');
   if GetFileAttributes(AppPath) <> MissingAttributes then
     if (GetFileAttributes(FailedTree) <> MissingAttributes) or
        not SafeInstalledTree(AppPath) or not RenameFile(AppPath, FailedTree) then

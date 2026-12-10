@@ -205,6 +205,7 @@ $readyFile = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__READ
 $setupResult = Join-Path $staging ('.setup-result-' + [Guid]::NewGuid().ToString('N') + '.txt')
 $parentPid = __PID__
 $setupStarted = $false
+$previousExeHash = $null
 $setupExitCode = $null
 $handoffLock = $null
 $updateMutex = $null
@@ -264,6 +265,10 @@ try {
         return
     }
     Write-HandoffLog 'INFO' "Application PID $parentPid exited; starting verified Setup visibly as the current user"
+    if ($dataFolder -eq 'GuildIdleManagerStable') {
+        $previousExe = Join-Path $installDirectory 'GuildIdleManager.exe'
+        $previousExeHash = (Get-FileHash -LiteralPath $previousExe -Algorithm SHA256).Hash
+    }
     if (Test-Path -LiteralPath $setupResult) {
         Remove-Item -LiteralPath $setupResult -Force
     }
@@ -370,7 +375,8 @@ try {
             }
             $oldIdentity = Get-Content -LiteralPath $oldMarker -Raw | ConvertFrom-Json
             if ($oldIdentity.product -ceq 'org.guildidlemanager.desktop' -and
-                $oldIdentity.channel -ceq 'stable' -and $oldIdentity.version -ceq '__PREVIOUS_VERSION__') {
+                $oldIdentity.channel -ceq 'stable' -and $oldIdentity.version -ceq '__PREVIOUS_VERSION__' -and
+                $previousExeHash -and (Get-FileHash -LiteralPath $oldExe -Algorithm SHA256).Hash -ceq $previousExeHash) {
                 Start-Process -FilePath $oldExe -ArgumentList '--play' -WorkingDirectory $installDirectory -WindowStyle Normal | Out-Null
             }
         } catch {
