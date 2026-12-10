@@ -10,9 +10,12 @@
 #ifndef StableVersion
   #define StableVersion "1.0.0"
 #endif
+#ifndef StableAppId
+  #define StableAppId "org.guildidlemanager.stable"
+#endif
 
 [Setup]
-AppId=org.guildidlemanager.stable
+AppId={#StableAppId}
 AppName=Guild Idle Manager
 AppVersion={#StableVersion}
 DefaultDirName={localappdata}\Programs\GuildIdleManagerStable
@@ -197,14 +200,19 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  Runtime: String;
+  Runtime, LockPath: String;
+  LockContents: AnsiString;
 begin
   if CurUninstallStep = usPostUninstall then
   begin
     Runtime := ExpandConstant('{app}\runtime');
-    if InstallPathAllowed and SafeInstalledTree(Runtime) then
-      if not DelTree(Runtime, True, True, True) then
-        Log('Não foi possível remover todos os arquivos restantes do runtime stable.');
+    LockPath := ExpandConstant('{app}\.runtime-upgrade.lock');
+    if InstallPathAllowed and (GetFileAttributes(LockPath) <> MissingAttributes) and
+       ((GetFileAttributes(LockPath) and FileAttributeReparsePoint) = 0) and
+       LoadStringFromFile(LockPath, LockContents) and (LockContents = '') then
+      DeleteFile(LockPath);
+    RemoveDir(Runtime);
+    RemoveDir(ExpandConstant('{app}'));
   end;
 end;
 
@@ -314,6 +322,9 @@ begin
   Result := (OldMajor < NewMajor) or
     ((OldMajor = NewMajor) and ((OldMinor < NewMinor) or
     ((OldMinor = NewMinor) and (OldPatch < NewPatch))));
+  if (OldVersion = '{#StableVersion}') and
+     (GetFileAttributes(AddBackslash(Directory) + 'runtime-upgrade.identity.json') <> MissingAttributes) then
+    Result := True;
 end;
 
 function IsOlderManagedStable: Boolean;
@@ -400,7 +411,7 @@ begin
     begin
       ExtractTemporaryFile('GimStableSwap.exe');
       if not Exec(ExpandConstant('{tmp}\GimStableSwap.exe'),
-        '--version {#StableVersion} --fingerprint {#StableSwapFingerprint} --payload "' +
+        '--version {#StableVersion} --fingerprint {#StableSwapFingerprint} --app-id {#StableAppId} --payload "' +
         RuntimeDestination('') + '"', ExpandConstant('{tmp}'), SW_HIDE,
         ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
       begin
