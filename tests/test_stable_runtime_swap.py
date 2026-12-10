@@ -26,7 +26,7 @@ class StableRuntimeSwapTests(TestCase):
             self.assertEqual((transaction.backup / "old").read_text(), "different")
 
     def test_rollback_after_each_rename_boundary(self):
-        for stop_at in (1, 2, 3):
+        for stop_at in (2, 3, 4):
             with self.subTest(stop_at=stop_at), TemporaryDirectory() as directory:
                 root = Path(directory)
                 transaction = StableRuntimeSwap(root)
@@ -47,7 +47,7 @@ class StableRuntimeSwapTests(TestCase):
                     return original(path, target)
 
                 with patch.object(Path, "rename", rename):
-                    if stop_at < 3:
+                    if stop_at < 4:
                         with self.assertRaises(OSError):
                             transaction.begin(new)
                     else:
@@ -58,6 +58,20 @@ class StableRuntimeSwapTests(TestCase):
                 self.assertEqual(fingerprint_tree(transaction.next), new)
                 self.assertFalse(transaction.backup.exists())
                 self.assertFalse(transaction.journal.exists())
+
+    def test_truncated_commit_does_not_prevent_rollback(self):
+        with TemporaryDirectory() as directory:
+            transaction = StableRuntimeSwap(Path(directory))
+            transaction.active.mkdir()
+            transaction.next.mkdir()
+            (transaction.active / "old").write_text("old")
+            (transaction.next / "new").write_text("new")
+            transaction.begin(fingerprint_tree(transaction.next))
+            transaction.committed.write_text("abc")
+            with self.assertRaises(ValueError):
+                transaction.committed_layout()
+            transaction.rollback()
+            self.assertTrue((transaction.active / "old").is_file())
 
     def test_divergent_active_tree_is_preserved(self):
         with TemporaryDirectory() as directory:

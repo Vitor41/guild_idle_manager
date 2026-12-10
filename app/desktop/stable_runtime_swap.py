@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import stat
+import tempfile
 from pathlib import Path
 
 
@@ -73,23 +74,40 @@ class StableRuntimeSwap:
             raise ValueError("Árvores de atualização indistinguíveis.")
         return data
 
+    def _publish(self, destination: Path, content: str) -> None:
+        if _attributes(destination) is not None:
+            raise ValueError("Já existe um registro desta atualização.")
+        fd, temporary = tempfile.mkstemp(prefix=".runtime-upgrade-", dir=self.root)
+        path = Path(temporary)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            path.rename(destination)
+        finally:
+            path.unlink(missing_ok=True)
+
+    def _confirmed(self, data: dict) -> bool:
+        marker = _attributes(self.committed)
+        return marker is not None and stat.S_ISREG(marker.st_mode) and (
+            self.committed.read_bytes() == data["new"].encode("ascii")
+        )
+
     def begin(self, expected_new: str) -> None:
         old = fingerprint_tree(self.active)
         if old is None or old == expected_new or fingerprint_tree(self.next) != expected_new:
             raise ValueError("Árvore preparada não corresponde à atualização.")
         if _attributes(self.backup) is not None or _attributes(self.committed) is not None:
             raise ValueError("Backup anterior precisa ser recuperado.")
-        with self.journal.open("x", encoding="utf-8") as stream:
-            json.dump({"root": str(self.root), "old": old, "new": expected_new}, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
+        self._publish(self.journal, json.dumps({"root": str(self.root), "old": old, "new": expected_new}))
         self.active.rename(self.backup)
         self.next.rename(self.active)
 
     def rollback(self) -> None:
-        if _attributes(self.committed) is not None:
-            raise ValueError("A atualização já foi confirmada.")
         data = self._read()
+        if self._confirmed(data):
+            raise ValueError("A atualização já foi confirmada.")
         old, new = data["old"], data["new"]
         layout = tuple(fingerprint_tree(path) for path in (self.active, self.next, self.backup))
         if layout == (new, None, old):
@@ -108,16 +126,12 @@ class StableRuntimeSwap:
         layout = tuple(fingerprint_tree(path) for path in (self.active, self.next, self.backup))
         if layout != (data["new"], None, data["old"]):
             raise ValueError("Não foi possível confirmar a árvore instalada.")
-        # Empty marker created exclusively: existence is the atomic phase bit.
-        # It has no partially written contents for a recovery run to interpret.
-        with self.committed.open("xb") as stream:
-            os.fsync(stream.fileno())
+        self._publish(self.committed, data["new"])
 
     def committed_layout(self) -> tuple[Path, Path | None]:
         """Return verified paths for cleanup without deleting either tree."""
         data = self._read()
-        marker = _attributes(self.committed)
-        if marker is None or not stat.S_ISREG(marker.st_mode) or marker.st_size != 0:
+        if not self._confirmed(data):
             raise ValueError("Confirmação de atualização inválida.")
         active, prepared, backup = (
             fingerprint_tree(path) for path in (self.active, self.next, self.backup)
