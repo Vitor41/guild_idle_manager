@@ -143,6 +143,25 @@ class Dev012PresentationContractTests(unittest.TestCase):
         self.assertIn("can_use_shield(mercenary)", service)
         self.assertIn("replacement_candidate_ids", service)
 
+    def test_equipment_instance_labels_only_disambiguate_duplicate_name_and_refinement(self):
+        from app.services.mercenary_service import annotate_duplicate_equipment
+
+        items = [
+            SimpleNamespace(id=1, display_name="Anel", upgrade_level=0),
+            SimpleNamespace(id=2, display_name="Anel", upgrade_level=0),
+            SimpleNamespace(id=3, display_name="Anel", upgrade_level=1),
+            SimpleNamespace(id=4, display_name="Espada", upgrade_level=0),
+        ]
+        annotate_duplicate_equipment(items)
+        self.assertEqual([item.needs_instance_label for item in items], [True, True, False, False])
+        from jinja2 import Template
+        source = (ROOT / "app/templates/mercenaries/detail.html").read_text(encoding="utf-8")
+        line = next(line for line in source.splitlines() if "item.needs_instance_label" in line)
+        rendered = [Template(line).render(item=item).strip() for item in items]
+        self.assertIn("Instância #1", rendered[0])
+        self.assertIn("Instância #2", rendered[1])
+        self.assertEqual(rendered[2:], ["", ""])
+
     def test_equipment_error_preserves_only_still_available_item_and_valid_replacement(self):
         context = {"available_equipment": [
             SimpleNamespace(id=44, replacement_required=True, replacement_candidate_ids=[12, 13]),

@@ -200,6 +200,7 @@
                       {% if item.icon_path %}<img class="equipment-picker-option__icon" src="{{ url_for('static', path=item.icon_path) }}" width="48" height="48" alt="">{% else %}<span class="equipment-picker-option__icon equipment-picker-option__fallback" aria-hidden="true">{{ item.view_icon if item.view_icon is defined else '◇' }}</span>{% endif %}
                       <span class="equipment-picker-option__content">
                         <strong>{{ item.display_name }} +{{ item.upgrade_level }}</strong>
+                        {% if item.needs_instance_label %}<small>Instância #{{ item.id }}</small>{% endif %}
                         <small>Nível mínimo {{ item.required_level }}</small>
                         <small class="equipment-picker-option__attributes">Atributos: {% for bonus in item.equipment_bonus_groups_view %}{{ bonus.label }} +{{ bonus.total_value }}{% if not loop.last %} · {% endif %}{% else %}Nenhum{% endfor %}</small>
                         <strong>Comparação: {{ '+' if item.comparison_delta >= 0 else '' }}{{ item.comparison_delta }}</strong>
