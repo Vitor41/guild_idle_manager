@@ -86,7 +86,11 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          .\.venv-desktop\Scripts\python.exe -B -m unittest tests.test_release_signing_tool tests.test_desktop_channel_paths tests.test_launcher_update_flow tests.test_desktop_launcher tests.test_stable_runtime_swap
+          $testTemp = Join-Path $env:RUNNER_TEMP ("gim-prd-tests-" + [Guid]::NewGuid().ToString('N'))
+          $canonicalTemp = (New-Item -ItemType Directory -Path $testTemp).FullName
+          $env:TEMP = $canonicalTemp
+          $env:TMP = $canonicalTemp
+          .\.venv-desktop\Scripts\python.exe -B -m unittest tests.test_release_signing_tool tests.test_desktop_channel_paths tests.test_launcher_update_flow tests.test_desktop_launcher tests.test_stable_runtime_swap tests.test_stable_swap_cli
       - name: Gerar Setup PRD com Inno e smokes do payload
         shell: pwsh
         env:
