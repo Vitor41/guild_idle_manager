@@ -299,24 +299,20 @@ begin
        ((HandoffResult <> '') and not DirExists(ExpandConstant('{app}')))) then
       Result := 'O destino da atualização mudou durante a verificação de requisitos.';
   end;
+  if (Result = '') and DirExists(AppPath) then
+  begin
+    if (GetFileAttributes(BackupPath) <> MissingAttributes) or
+       not RenameFile(AppPath, BackupPath) then
+      Result := 'Não foi possível reservar a instalação anterior.'
+    else
+      PreviousTree := BackupPath;
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Marker: AnsiString;
 begin
-  if (CurStep = ssInstall) and DirExists(ExpandConstant('{app}')) then
-  begin
-    if not InstallPathAllowed or not IsOlderManagedStable then
-      RaiseException('A instalação anterior não pôde ser confirmada.');
-    PreviousTree := ExpandConstant('{app}.upgrade-backup');
-    if (GetFileAttributes(PreviousTree) <> MissingAttributes) or
-       not RenameFile(ExpandConstant('{app}'), PreviousTree) then
-    begin
-      PreviousTree := '';
-      RaiseException('Não foi possível reservar a instalação anterior.');
-    end;
-  end;
   if CurStep = ssDone then
   begin
     UpgradeCommitted := InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
@@ -333,6 +329,7 @@ end;
 procedure DeinitializeSetup;
 var
   AppPath, FailedTree: String;
+  Attempt: Integer;
 begin
   if PreviousTree = '' then
     Exit;
@@ -348,7 +345,11 @@ begin
     Exit;
   end;
   AppPath := ExpandConstant('{app}');
-  FailedTree := AppPath + '.upgrade-failed-' + GetDateTimeString('yyyymmddhhnnsszzz', '', '');
+  Attempt := 0;
+  repeat
+    Attempt := Attempt + 1;
+    FailedTree := AppPath + '.upgrade-failed-' + IntToStr(Attempt);
+  until (GetFileAttributes(FailedTree) = MissingAttributes) or (Attempt = 1000);
   if GetFileAttributes(AppPath) <> MissingAttributes then
     if (GetFileAttributes(FailedTree) <> MissingAttributes) or
        not SafeInstalledTree(AppPath) or not RenameFile(AppPath, FailedTree) then
