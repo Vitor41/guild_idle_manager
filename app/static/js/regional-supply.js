@@ -80,7 +80,11 @@ window.initializeRegionalSupply = (root = document) => {
       bar.value = Math.floor((elapsed / total) * 100);
       if (remaining === 0) {
         bar.value = 100;
-        status.textContent = "Preparação concluída · pronta para iniciar";
+        status.textContent = form?.dataset.preparedTeamCanStart === "true"
+          ? "Preparação concluída · pronta para iniciar"
+          : form?.dataset.preparedTeamAvailable === "false"
+            ? "Preparação concluída · equipe indisponível"
+            : "Preparação concluída · início indisponível; atualize a Vigília";
         time.textContent = "Concluída";
         if (supplyLabel) supplyLabel.textContent = "Preparação concluída";
         supplyRow?.classList.add("is-prepared");

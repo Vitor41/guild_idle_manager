@@ -51,7 +51,7 @@
   {{ offer_team_fieldset(offer, available_mercenaries) }}
   {% if offer.supply_preparation_started_at_utc %}
     <div class="supply-preparation-progress" role="status" aria-live="off">
-      <strong>{% if offer.supply_prepared_at_utc %}Preparação concluída · pronta para iniciar{% else %}Suprimento em preparo{% endif %}</strong>
+      <strong>{% if offer.supply_prepared_at_utc %}{% if offer.prepared_team_can_start %}Preparação concluída · pronta para iniciar{% elif offer.unavailable_prepared_mercenaries %}Preparação concluída · equipe indisponível{% else %}Preparação concluída · início indisponível; atualize a Vigília{% endif %}{% else %}Suprimento em preparo{% endif %}</strong>
       <progress max="100" value="{{ offer.supply_preparation_progress_percent }}" aria-label="Progresso do preparo do suprimento">{{ offer.supply_preparation_progress_percent }}%</progress>
       {% if offer.supply_preparation_ends_at_iso %}<p>Tempo restante: <time data-starts-at="{{ utc_iso(offer.supply_preparation_started_at_utc) }}" data-ends-at="{{ offer.supply_preparation_ends_at_iso }}">calculando</time></p>{% endif %}
     </div>

@@ -35,7 +35,7 @@
         <p>{{ portal_spawn_status.failure_stacks }} falha(s) consecutiva(s) de {{ portal_spawn_status.maximum_failure_stacks }}.</p>
         <p><a href="/guide#portal-proxima-tentativa">Como funciona a próxima tentativa no Guia</a></p>
         {% if portal_spawn_status.failure_cap_reached %}<p class="evolution-status evolution-status--warning">Teto de falhas atingido</p>{% endif %}
-        {% if portal_spawn_status.cooldown_until_iso %}<p>Cooldown até <time data-evolution-countdown="{{ portal_spawn_status.cooldown_until_iso }}" datetime="{{ portal_spawn_status.cooldown_until_iso }}">{{ portal_spawn_status.cooldown_until_label }}</time>.</p>{% endif %}
+        {% if portal_spawn_status.cooldown_until_iso %}<p>Tempo restante do cooldown: <time data-evolution-countdown="{{ portal_spawn_status.cooldown_until_iso }}" datetime="{{ portal_spawn_status.cooldown_until_iso }}">{{ portal_spawn_status.cooldown_until_label }}</time>.</p>{% endif %}
         <small>A chance vale para uma Vigília elegível e não garante o surgimento. Portais podem continuar surgindo enquanto o jogo está fechado.</small>
       </details>
     {% elif portal_spawn_status %}<p class="evolution-status evolution-status--muted">{{ portal_spawn_status.unavailable_label }}</p>{% endif %}

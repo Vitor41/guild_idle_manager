@@ -7,14 +7,14 @@ const main = await readFile(new URL("../../app/static/js/main.js", import.meta.u
 const statusFunction = main.match(/^async function refreshNavigationWorkIndicators\([\s\S]*?^\}/m)?.[0];
 assert.ok(statusFunction, "navigation status refresh function is present");
 
-function makeLink() {
+function makeLink(menu = "regional_events") {
   let indicator = {
     dataset: { state: "ready" },
     remove() { indicator = null; },
   };
   const attributes = new Map([["aria-label", "Old stale ready status"]]);
   return {
-    dataset: { navWorkMenu: "regional_events", navWorkLabel: "Eventos Regionais", workState: "ready" },
+    dataset: { navWorkMenu: menu, navWorkLabel: menu === "regional" ? "Vigília Regional" : "Eventos Regionais", workState: "ready" },
     title: "Old stale ready status",
     querySelector(selector) { return selector === ".nav-work-indicator" ? indicator : null; },
     append(node) { indicator = node; },
@@ -29,10 +29,11 @@ function makeLink() {
   };
 }
 
-function setup(response, { workActive, workReady, workReviewToken, path = "/updates", onRefresh = () => {} } = {}) {
-  const link = makeLink();
+function setup(response, { workActive, workReady, workBlocked, workReviewToken, path = "/updates", menu = "regional_events", onRefresh = () => {} } = {}) {
+  const link = makeLink(menu);
   if (workActive !== undefined) link.dataset.workActive = String(workActive);
   if (workReady !== undefined) link.dataset.workReady = String(workReady);
+  if (workBlocked !== undefined) link.dataset.workBlocked = String(workBlocked);
   if (workReviewToken !== undefined) link.dataset.workReviewToken = workReviewToken;
   const context = vm.createContext({
     AbortController,
@@ -185,4 +186,20 @@ test("a failed event-page refresh rolls back the token for retry on the next pol
 
   assert.equal(attempts, 2);
   assert.equal(link.dataset.workReviewToken, "rev-1");
+});
+
+test("completed preparation with an unavailable team is reported as blocked, not ready", async () => {
+  const { context, link } = setup({
+    ok: true,
+    json: async () => ({ menus: { regional: {
+      active: 0, ready: 0, blocked: 1, state: "blocked",
+      label: "Vigília Regional: 1 preparo concluído; início indisponível",
+    } } }),
+  }, { menu: "regional" });
+
+  await context.refreshNavigationWorkIndicators();
+
+  assert.equal(link.dataset.workState, "blocked");
+  assert.equal(link.indicator.dataset.state, "blocked");
+  assert.equal(link.getAttribute("aria-label"), "Vigília Regional: 1 preparo concluído; início indisponível");
 });

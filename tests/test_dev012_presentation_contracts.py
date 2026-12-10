@@ -56,7 +56,10 @@ class Dev012PresentationContractTests(unittest.TestCase):
 
     def test_vigil_team_keeps_rarity_and_status_distinct_and_groups_existing_actions(self):
         component = (ROOT / "app/templates/components/regional_offer_actions.html").read_text(encoding="utf-8")
+        regional_supply = (ROOT / "app/static/js/regional-supply.js").read_text(encoding="utf-8")
+        navigation = (ROOT / "app/services/navigation_work_status_service.py").read_text(encoding="utf-8")
         css = (ROOT / "app/static/css/desktop-evolution.css").read_text(encoding="utf-8")
+        main_css = (ROOT / "app/static/css/main.css").read_text(encoding="utf-8")
         vigil = (ROOT / "app/templates/regional/index.html").read_text(encoding="utf-8")
 
         self.assertGreaterEqual(component.count('data-rarity="{{ mercenary.rarity or \'\' }}"'), 3)
@@ -64,10 +67,21 @@ class Dev012PresentationContractTests(unittest.TestCase):
         self.assertIn('class="regional-supply-actions"', component)
         self.assertIn('value="prepared"', component)
         self.assertIn('value="none"', component)
+        self.assertIn("offer.prepared_team_can_start", component)
+        self.assertIn("Preparação concluída · equipe indisponível", component)
+        self.assertIn("Preparação concluída · equipe indisponível", regional_supply)
+        self.assertIn('"blocked": blocked_count', navigation)
+        self.assertIn('.nav-work-indicator[data-state="blocked"]', main_css)
         self.assertRegex(css, r"\.regional-team-member\[data-rarity=\"rare\"\][^{]*\{\s*border-color:")
         self.assertIn(".regional-team-member:focus-within { outline: 3px solid var(--e-gold-soft); outline-offset: 3px; }", css)
         self.assertIn("gap: 8px", css)
         self.assertIn('href="/guide#vigilia-regional"', vigil)
+
+    def test_portal_cooldown_countdown_is_labeled_as_remaining_time(self):
+        events = (ROOT / "app/templates/regional/events.html").read_text(encoding="utf-8")
+        self.assertIn("Tempo restante do cooldown:", events)
+        self.assertIn('data-evolution-countdown="{{ portal_spawn_status.cooldown_until_iso }}"', events)
+        self.assertNotIn("<p>Cooldown até", events)
 
     def test_guide_portal_rules_have_a_stable_index_anchor_and_are_the_markdown_source(self):
         guide = (ROOT / "app/templates/guide/index.html").read_text(encoding="utf-8")

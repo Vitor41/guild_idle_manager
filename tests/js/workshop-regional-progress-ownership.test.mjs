@@ -32,7 +32,7 @@ function makeProgressBox({ startsAt, endsAt, workshop = false }) {
   };
 }
 
-function makePage(nowMs) {
+function makePage(nowMs, { preparedTeamAvailable = true, preparedTeamCanStart = true } = {}) {
   const intervals = [];
   const workshopBox = makeProgressBox({
     startsAt: "2026-11-25T12:00:00",
@@ -55,9 +55,9 @@ function makePage(nowMs) {
     dataset: {
       supplyQuoteUrl: "/regional/offers/1/supply-quote",
       preparedMercenaryIds: "worker-1",
-      preparedTeamAvailable: "true",
+      preparedTeamAvailable: String(preparedTeamAvailable),
       preparedTeamValid: "true",
-      preparedTeamCanStart: "true",
+      preparedTeamCanStart: String(preparedTeamCanStart),
     },
     addEventListener(type, listener) { formListeners[type] = listener; },
     querySelector(selector) {
@@ -120,7 +120,7 @@ function makePage(nowMs) {
       return [];
     },
   };
-  return { context, intervals, partialRoot, workshopBox, regionalBox, preparedButton, formListeners };
+  return { context, intervals, partialRoot, workshopBox, regionalBox, preparedButton, withoutSupplyButton, formListeners };
 }
 
 test("workshop and regional preparation timers keep their own progress on direct and partial initialization", () => {
@@ -143,4 +143,19 @@ test("workshop and regional preparation timers keep their own progress on direct
   assert.equal(page.regionalBox.bar.value, 100);
   assert.equal(page.regionalBox.status.textContent, "Preparação concluída · pronta para iniciar");
   assert.equal(page.preparedButton.disabled, false, "the prepared participation control follows the completed preparation");
+});
+
+test("completed preparation with an unavailable team does not claim start readiness", () => {
+  const start = Date.parse("2026-11-25T12:00:00Z");
+  const page = makePage(start + 6 * 60 * 60 * 1000, {
+    preparedTeamAvailable: false,
+    preparedTeamCanStart: false,
+  });
+
+  page.context.window.initializeRegionalSupply(page.partialRoot);
+
+  assert.equal(page.regionalBox.bar.value, 100);
+  assert.equal(page.regionalBox.status.textContent, "Preparação concluída · equipe indisponível");
+  assert.equal(page.preparedButton.disabled, true);
+  assert.equal(page.withoutSupplyButton.disabled, true);
 });

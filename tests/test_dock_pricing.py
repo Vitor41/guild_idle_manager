@@ -16,7 +16,7 @@ from app.models import (
     MerchantTemplate,
 )
 from app.services.building_balance_service import market_values
-from app.services.dock_service import buy_dock_offer, create_dock_rotation, get_docks_context
+from app.services.dock_service import DockError, buy_dock_offer, create_dock_rotation, get_docks_context
 from app.services.economy_pricing_service import (
     dock_no_arbitrage_price_floor,
     effective_dock_unit_price,
@@ -109,6 +109,52 @@ class DockPricingTests(unittest.TestCase):
             self.assertEqual(len(offers), 1)
             self.assertEqual(offers[0].unit_price, 1610)
             self.assertEqual(offers[0].initial_stock, 3)
+
+    def test_purchase_server_still_rejects_zero_gold_and_preserves_offer_stock(self):
+        with SessionLocal() as db:
+            guild, resources = self._guild(db, gold=0)
+            item = self._material(db, sell_value=10)
+            dock_building = BuildingTemplate(
+                name="Docas saldo QA", description="Teste.", effect_type="docks",
+                base_upgrade_gold_cost=100, base_upgrade_wood_cost=0, base_upgrade_ore_cost=0,
+                base_upgrade_crystals_cost=0, max_level=100, required_guild_level=1, is_active=True,
+            )
+            merchant = MerchantTemplate(
+                slug="merchant-zero-gold-test", name="Mercante de teste", description="Teste.",
+                merchant_type="ore", min_dock_level=1, rotation_weight=100, is_active=True,
+            )
+            db.add_all([dock_building, merchant])
+            db.flush()
+            db.add(GuildBuilding(guild_id=guild.id, building_template_id=dock_building.id, level=1))
+            rotation = DockRotation(
+                guild_id=guild.id, status="active", starts_at=datetime.now(timezone.utc),
+                ends_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+            db.add(rotation)
+            db.flush()
+            rotation_merchant = DockRotationMerchant(
+                dock_rotation_id=rotation.id, merchant_template_id=merchant.id, slot=1,
+            )
+            db.add(rotation_merchant)
+            db.flush()
+            offer = DockOffer(
+                dock_rotation_merchant_id=rotation_merchant.id, item_template_id=item.id,
+                unit_price=105, initial_stock=1, remaining_stock=1,
+            )
+            db.add(offer)
+            db.commit()
+            offer_id = offer.id
+
+            with self.assertRaisesRegex(DockError, "Ouro insuficiente"):
+                buy_dock_offer(db, guild, resources, offer_id, 1)
+
+            db.refresh(resources)
+            db.refresh(offer)
+            self.assertEqual(resources.gold, 0)
+            self.assertEqual(offer.remaining_stock, 1)
+            self.assertEqual(db.query(GuildInventoryItem).filter_by(
+                guild_id=guild.id, item_template_id=item.id,
+            ).count(), 0)
 
     def test_equipment_rotation_prices_above_best_salvage_and_preserves_admin_premium(self):
         with SessionLocal() as db:

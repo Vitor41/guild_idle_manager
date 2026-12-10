@@ -179,8 +179,10 @@ async function refreshNavigationWorkIndicators(force = false) {
     const payload = await response.json();
     for (const link of links) {
       const status = payload.menus?.[link.dataset.navWorkMenu];
+      const blocked = status?.blocked ?? (link.dataset.navWorkMenu === "regional" ? null : 0);
       if (!status || !Number.isInteger(status.active) || status.active < 0
           || !Number.isInteger(status.ready) || status.ready < 0
+          || !Number.isInteger(blocked) || blocked < 0
           || typeof status.label !== "string" || !status.label.trim()
           || (link.dataset.navWorkMenu === "regional_events" && typeof status.review_token !== "string")) {
         markUnavailable(link);
@@ -190,6 +192,7 @@ async function refreshNavigationWorkIndicators(force = false) {
       const ready = status.ready;
       const previousActive = Number(link.dataset.workActive);
       const previousReady = Number(link.dataset.workReady);
+      const previousBlocked = Number(link.dataset.workBlocked || 0);
       let previousReviewToken = link.dataset.workReviewToken;
       if (link.dataset.navWorkMenu === "regional_events" && regionalEventsPageRoot?.dataset.reviewToken) {
         previousReviewToken = regionalEventsPageRoot.dataset.reviewToken;
@@ -203,25 +206,26 @@ async function refreshNavigationWorkIndicators(force = false) {
         && previousReviewToken !== nextReviewToken;
       if (link.dataset.navWorkMenu === "regional_events"
           && ((Number.isInteger(previousActive) && Number.isInteger(previousReady)
-              && (previousActive !== active || previousReady !== ready))
+              && (previousActive !== active || previousReady !== ready || previousBlocked !== blocked))
             || reviewChanged)) {
         refreshRegionalEvents = true;
         regionalEventStatusTransition = {
-          link, previousActive, previousReady, active, ready,
+          link, previousActive, previousReady, previousBlocked, active, ready, blocked,
           previousReviewToken, nextReviewToken,
         };
       }
       link.dataset.workActive = String(active);
       link.dataset.workReady = String(ready);
+      link.dataset.workBlocked = String(blocked);
       if (typeof nextReviewToken === "string") link.dataset.workReviewToken = nextReviewToken;
       link.querySelector(".nav-work-indicator")?.remove();
-      if (!active && !ready) {
+      if (!active && !ready && !blocked) {
         link.removeAttribute("data-work-state");
         link.removeAttribute("aria-label");
         link.removeAttribute("title");
         continue;
       }
-      const state = ready ? "ready" : "active";
+      const state = ready ? "ready" : active ? "active" : "blocked";
       const inviteNote = link.querySelector(".regional-invite-badge") ? "; convite de rebelião pendente" : "";
       const indicator = document.createElement("span");
       indicator.className = "nav-work-indicator";
@@ -237,10 +241,12 @@ async function refreshNavigationWorkIndicators(force = false) {
       const pageRefresh = window.refreshRegionalEventsPageFromServer?.();
       const restorePreviousCounts = () => {
         if (!regionalEventStatusTransition) return;
-        const { link, previousActive, previousReady, active, ready, previousReviewToken, nextReviewToken } = regionalEventStatusTransition;
-        if (link.dataset.workActive === String(active) && link.dataset.workReady === String(ready)) {
+        const { link, previousActive, previousReady, previousBlocked, active, ready, blocked, previousReviewToken, nextReviewToken } = regionalEventStatusTransition;
+        if (link.dataset.workActive === String(active) && link.dataset.workReady === String(ready)
+            && link.dataset.workBlocked === String(blocked)) {
           link.dataset.workActive = String(previousActive);
           link.dataset.workReady = String(previousReady);
+          if (Number.isInteger(previousBlocked)) link.dataset.workBlocked = String(previousBlocked);
         }
         if (nextReviewToken !== undefined && link.dataset.workReviewToken === nextReviewToken) {
           if (previousReviewToken === undefined) delete link.dataset.workReviewToken;
@@ -560,6 +566,7 @@ function updateDockPurchaseEstimate(form) {
   const input = form.querySelector("[data-dock-quantity]");
   const total = form.querySelector("[data-dock-total]");
   const button = form.querySelector("[data-dock-buy]");
+  const affordability = form.querySelector("[data-dock-affordability]");
   if (!input || !total || !button) return;
   const raw = input.value;
   const quantity = raw === "" ? NaN : Number(raw);
@@ -571,19 +578,37 @@ function updateDockPurchaseEstimate(form) {
     && Number.isFinite(step) && step > 0
     && Math.abs(offset / step - Math.round(offset / step)) <= 1e-9;
   const unitPrice = Number(form.dataset.unitPrice);
-  const canBuyByDefault = form.dataset.dockServerDisabled !== "true";
-  button.disabled = !canBuyByDefault || !valid || !Number.isSafeInteger(unitPrice) || unitPrice < 1;
-  total.textContent = valid && Number.isSafeInteger(unitPrice)
-    ? `Total: ${new Intl.NumberFormat("pt-BR").format(unitPrice * quantity)} ouro`
+  const totalValue = unitPrice * quantity;
+  const priceValid = Number.isSafeInteger(unitPrice) && unitPrice >= 1 && Number.isSafeInteger(totalValue);
+  const goldBalance = Number(form.dataset.goldBalance);
+  const goldKnown = form.dataset.goldKnown === "true" && Number.isSafeInteger(goldBalance) && goldBalance >= 0;
+  const stockAvailable = form.dataset.dockStockDisabled !== "true";
+  const insufficientGold = valid && priceValid && goldKnown && totalValue > goldBalance;
+  button.disabled = !stockAvailable || !valid || !priceValid || insufficientGold;
+  total.textContent = valid && priceValid
+    ? `Total: ${new Intl.NumberFormat("pt-BR").format(totalValue)} ouro`
     : "Informe uma quantidade disponível para consultar o total.";
+  if (affordability) {
+    if (!stockAvailable) {
+      affordability.textContent = "Oferta sem estoque disponível.";
+    } else if (!valid) {
+      affordability.textContent = "Informe uma quantidade válida para consultar o saldo necessário.";
+    } else if (!priceValid) {
+      affordability.textContent = "Preço total indisponível; a compra não pode ser confirmada.";
+    } else if (!goldKnown) {
+      affordability.textContent = "Saldo de ouro indisponível; a compra será validada pelo servidor.";
+    } else if (insufficientGold) {
+      affordability.textContent = `Faltam ${new Intl.NumberFormat("pt-BR").format(totalValue - goldBalance)} ouro para esta quantidade.`;
+    } else {
+      affordability.textContent = "Saldo suficiente para esta quantidade.";
+    }
+  }
 }
 
 function initializeDockPurchaseEstimates(root = document) {
   root.querySelectorAll("[data-dock-buy-form]").forEach((form) => {
     if (form.dataset.dockEstimatesInitialized === "true") return;
     form.dataset.dockEstimatesInitialized = "true";
-    const button = form.querySelector("[data-dock-buy]");
-    form.dataset.dockServerDisabled = String(Boolean(button?.disabled));
     updateDockPurchaseEstimate(form);
   });
 }
