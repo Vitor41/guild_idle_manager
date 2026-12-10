@@ -35,15 +35,15 @@ SolidCompression=yes
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#MarkerFile}"; DestDir: "{app}"; DestName: ".gim-desktop-install.json"
 #ifdef WebView2Bootstrapper
 Source: "{#WebView2Bootstrapper}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 #endif
 
 [Icons]
-Name: "{userdesktop}\Guild Idle Manager stable"; Filename: "{app}\GuildIdleManager.exe"; WorkingDir: "{app}"
-Name: "{userprograms}\Guild Idle Manager stable"; Filename: "{app}\GuildIdleManager.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Guild Idle Manager stable"; Filename: "{app}\runtime\GuildIdleManager.exe"; WorkingDir: "{app}\runtime"
+Name: "{userprograms}\Guild Idle Manager stable"; Filename: "{app}\runtime\GuildIdleManager.exe"; WorkingDir: "{app}\runtime"
 
 [Code]
 const
@@ -231,7 +231,7 @@ begin
   Result := False;
   if not SafeInstalledTree(Directory) then
     Exit;
-  if not FileExists(AddBackslash(Directory) + 'GuildIdleManager.exe') or
+  if not FileExists(AddBackslash(Directory) + 'runtime\GuildIdleManager.exe') or
      not FileExists(AddBackslash(Directory) + 'unins000.exe') then
     Exit;
   if not LoadStringFromFile(AddBackslash(Directory) + '.gim-desktop-install.json', Marker) then
@@ -273,6 +273,19 @@ var
   AppPath, BackupPath: String;
 begin
   AppPath := ExpandConstant('{app}');
+  if FileExists(AddBackslash(AppPath) + 'GuildIdleManager.exe') then
+  begin
+    Result := 'Desinstale a versão stable local anterior pelo desinstalador nativo antes de continuar. As campanhas serão preservadas.';
+    Exit;
+  end;
+  { The new layout is installable, but upgrades require the journaled runtime
+    swap. Refuse existing installations before entering the old copy path. }
+  if (HandoffResult <> '') or (GetFileAttributes(AppPath) <> MissingAttributes) or
+     (GetFileAttributes(AppPath + '.upgrade-backup') <> MissingAttributes) then
+  begin
+    Result := 'A atualização transacional da instalação stable ainda não está disponível neste candidato.';
+    Exit;
+  end;
   BackupPath := AppPath + '.upgrade-backup';
   if GetFileAttributes(BackupPath) <> MissingAttributes then
   begin
@@ -318,7 +331,7 @@ begin
   begin
     UpgradeCommitted := InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
        LoadStringFromFile(ExpandConstant('{app}\.gim-desktop-install.json'), Marker) and
-       (Marker = StableMarker) and FileExists(ExpandConstant('{app}\GuildIdleManager.exe'));
+       (Marker = StableMarker) and FileExists(ExpandConstant('{app}\runtime\GuildIdleManager.exe'));
     if UpgradeCommitted and (HandoffResult <> '') then
     begin
       ReceiptFailed := (GetFileAttributes(HandoffResult) <> MissingAttributes) or

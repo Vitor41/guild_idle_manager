@@ -199,6 +199,7 @@ $setupStderr = Join-Path $staging 'setup.stderr.log'
 $expectedLocalAppData = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
 $dataFolder = '__DATA_FOLDER__'
 $installDirectory = Join-Path (Join-Path $expectedLocalAppData 'Programs') $dataFolder
+$runtimeDirectory = if ($dataFolder -eq 'GuildIdleManagerStable') { Join-Path $installDirectory 'runtime' } else { $installDirectory }
 $handoffLockPath = Join-Path (Join-Path $expectedLocalAppData $dataFolder) 'locks\update-handoff.lock'
 $mutexName = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__MUTEX__'))
 $readyFile = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__READY__'))
@@ -266,7 +267,7 @@ try {
     }
     Write-HandoffLog 'INFO' "Application PID $parentPid exited; starting verified Setup visibly as the current user"
     if ($dataFolder -eq 'GuildIdleManagerStable') {
-        $previousExe = Join-Path $installDirectory 'GuildIdleManager.exe'
+        $previousExe = Join-Path $runtimeDirectory 'GuildIdleManager.exe'
         $previousExeHash = (Get-FileHash -LiteralPath $previousExe -Algorithm SHA256).Hash
     }
     if (Test-Path -LiteralPath $setupResult) {
@@ -316,7 +317,7 @@ try {
         if ($installedIdentity.version -ne $expectedVersion) {
             throw "Setup terminou com a versao instalada '$($installedIdentity.version)', esperada '$expectedVersion'."
         }
-        $installedExe = Join-Path $installDirectory 'GuildIdleManager.exe'
+        $installedExe = Join-Path $runtimeDirectory 'GuildIdleManager.exe'
         $versionProbe = Join-Path $staging ('.installed-version-' + [Guid]::NewGuid().ToString('N') + '.txt')
         if (Test-Path -LiteralPath $versionProbe) {
             Remove-Item -LiteralPath $versionProbe -Force
@@ -343,7 +344,7 @@ try {
         $updateMutex.Dispose()
         $updateMutex = $null
         Write-HandoffLog 'INFO' 'Starting updated campaign selector through the installed shortcut target'
-        Start-Process -FilePath $installedExe -ArgumentList '--play' -WorkingDirectory $installDirectory -WindowStyle Normal | Out-Null
+        Start-Process -FilePath $installedExe -ArgumentList '--play' -WorkingDirectory $runtimeDirectory -WindowStyle Normal | Out-Null
     }
     if ($setupExitCode -ne 0) {
         Show-HandoffMessage "O Setup terminou com o código $setupExitCode. O arquivo foi preservado para uma nova tentativa em:`n$setup`n`nRegistro: $logFile" 'Warning'
@@ -364,7 +365,7 @@ try {
     }
     if ($setupStarted -and $setupExitCode -ne 0 -and $dataFolder -eq 'GuildIdleManagerStable') {
         try {
-            $oldExe = Join-Path $installDirectory 'GuildIdleManager.exe'
+            $oldExe = Join-Path $runtimeDirectory 'GuildIdleManager.exe'
             $oldMarker = Join-Path $installDirectory '.gim-desktop-install.json'
             foreach ($candidate in @($oldExe, $oldMarker)) {
                 $item = Get-Item -LiteralPath $candidate -Force
@@ -377,7 +378,7 @@ try {
             if ($oldIdentity.product -ceq 'org.guildidlemanager.desktop' -and
                 $oldIdentity.channel -ceq 'stable' -and $oldIdentity.version -ceq '__PREVIOUS_VERSION__' -and
                 $previousExeHash -and (Get-FileHash -LiteralPath $oldExe -Algorithm SHA256).Hash -ceq $previousExeHash) {
-                Start-Process -FilePath $oldExe -ArgumentList '--play' -WorkingDirectory $installDirectory -WindowStyle Normal | Out-Null
+                Start-Process -FilePath $oldExe -ArgumentList '--play' -WorkingDirectory $runtimeDirectory -WindowStyle Normal | Out-Null
             }
         } catch {
             Write-HandoffLog 'WARNING' "Previous stable installation could not be reopened: $($_.Exception.Message)"

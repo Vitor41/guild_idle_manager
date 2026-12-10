@@ -6,10 +6,17 @@ import sys
 from pathlib import Path
 
 
+def desktop_install_root(executable: Path) -> Path:
+    directory = executable.resolve().parent
+    if directory.name.casefold() == "runtime" and directory.parent.name.casefold() == "guildidlemanagerstable":
+        return directory.parent
+    return directory
+
+
 def desktop_data_folder() -> str:
     if getattr(sys, "frozen", False):
         config = Path(__file__).resolve().parents[1] / "data" / "gim-release-config.json"
-        install = Path(sys.executable).resolve().parent
+        install = desktop_install_root(Path(sys.executable))
         marker = install / ".gim-desktop-install.json"
         bundled = json.loads(config.read_text(encoding="utf-8")) if config.exists() else {}
         identity = json.loads(marker.read_text(encoding="utf-8")) if marker.exists() else {}
