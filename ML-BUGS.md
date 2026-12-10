@@ -204,7 +204,11 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 
 ## Retorno visual da 1.0.1 (2026-12-10)
 
-**Status:** aberto para correção e reteste visual; nenhum ajuste implementado neste registro.
+**Status:** quatro ajustes implementados e aprovados por CR e DA no runtime do candidato DEV 1.0.2 `cf7baa6`. Empacotamento e publicação DEV pendentes. PRD fica fora deste lote até solicitação explícita.
+
+**Evidência técnica:** 93 testes Node e 35 testes Python no candidato, incluindo ponta a ponta com campanha descartável. CR confirmou raridades distintas no preparo indisponível, sem exposição de dados entre guildas, e identificadores de instância apenas nas duplicatas do seletor. Nenhum save real foi usado.
+
+**Evidência visual:** Chrome headless em campanha descartável, de 390 a 1440 px CSS. DA confirmou seis cores de raridade com foco e estado indisponível distintos, revisão da instância duplicada selecionada, espaçamento nos nove tipos de construção e dois mercantes em layouts de uma e duas colunas sem overflow. Zoom nativo de 200% não foi exercitado neste lote.
 
 - **BUG-016 | Vigília: bordas por raridade ausentes** (ML-061, print 1): no seletor de equipe, os mercenários aparecem com bordas neutras. Usar a cor de raridade já existente em todos os chips, inclusive disponíveis e indisponíveis. No reteste, conferir raridades diferentes e manter foco, seleção e “Indisponível” legíveis e distintos.
 - **ML-066 | Seleção de equipamento: simplificar o card** (ML-063, print 2): manter nome com refino ao lado (`+0`, `+1` etc.); mostrar nível mínimo, atributos e comparação em linhas próprias, com a comparação em negrito. Retirar da lista principal o identificador da instância e os textos técnicos redundantes; preservar a identificação necessária ao selecionar duplicatas ou substituir itens na confirmação. Não mudar compatibilidade, atributos nem cálculo da comparação.
