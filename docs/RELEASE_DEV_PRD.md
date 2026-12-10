@@ -51,7 +51,12 @@ PRD usa Setup Inno com WebView2 como pre-requisito manual no workflow.
 O candidato com oferta do WebView2 fica separado ate validar a instalacao
 em uma maquina sem Runtime. O pacote PRD embute a chave publica PRD
 para que seu launcher consulte apenas releases stable e verifique os
-manifestos. A ativacao do primeiro Setup assinado depende da aprovacao
-do upgrade em ambiente descartavel. A 1.0.0 local antiga nao traz essa
-chave, portanto a entrada no canal assinado precisa comecar por um Setup
-manual. DEV e PRD usam dados e instalacoes separados.
+manifestos. O [primeiro Setup stable assinado](https://github.com/Vitor41/guild_idle_manager/releases/tag/stable-v1.0.1)
+foi publicado no mesmo SHA da [DEV 1.0.1](https://github.com/Vitor41/guild_idle_manager/releases/tag/DEV-v1.0.1),
+apos validacao no runner e fixture integrada em perfil descartavel.
+A 1.0.0 local antiga nao traz essa chave e tem outro layout. Nesse caso,
+desinstale apenas a stable 1.0.0 pelo desinstalador nativo (que preserva
+as campanhas), e instale o Setup stable assinado. Ao abrir o atalho,
+**Atualizar e jogar** oferece a instalacao verificada e abre a nova versao
+quando o Setup termina com sucesso. DEV e PRD usam instalacoes e dados
+separados.
