@@ -28,6 +28,19 @@ class PromoteStableReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(self.prepare.count("--minimum-supported-version 1.0.1"), 2)
         self.assertIn("GuildIdleManager-stable-Setup.exe", self.prepare)
 
+    def test_prd_installer_embeds_the_executor_and_fingerprint_of_the_built_tree(self):
+        required = (
+            "fingerprint_tree(Path(sys.argv[1]))",
+            "--onefile --name GimStableSwap",
+            "app/desktop/stable_swap_cli.py",
+            '"/DPayloadDir=$payload"',
+            '"/DStableSwapExecutor=$executor"',
+            '"/DStableSwapFingerprint=$fingerprint"',
+        )
+        for snippet in required:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, self.prepare)
+
     def test_only_explicit_protected_job_can_publish(self):
         self.assertIn("default: false", self.prepare)
         self.assertIn("contents: read", self.prepare)
