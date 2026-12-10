@@ -41,7 +41,9 @@ Name: "{userprograms}\Guild Idle Manager stable"; Filename: "{app}\GuildIdleMana
 
 [Code]
 const
+  StableMarker = '{"product":"org.guildidlemanager.desktop","channel":"stable","version":"1.0.0"}';
   FileAttributeReparsePoint = $400;
+  FileAttributeDirectory = $10;
   MissingAttributes = $FFFFFFFF;
 
 function GetFileAttributes(Path: String): Cardinal;
@@ -90,6 +92,56 @@ begin
     Path := Parent;
   end;
   Result := True;
+end;
+
+function SafeInstalledTree(const Directory: String): Boolean;
+var
+  Entry: TFindRec;
+  Child: String;
+  Attributes: Cardinal;
+begin
+  Result := False;
+  Attributes := GetFileAttributes(Directory);
+  if (Attributes = MissingAttributes) or
+     ((Attributes and FileAttributeDirectory) = 0) or
+     ((Attributes and FileAttributeReparsePoint) <> 0) then
+    Exit;
+  if not FindFirst(AddBackslash(Directory) + '*', Entry) then
+    Exit;
+  try
+    repeat
+      if (Entry.Name <> '.') and (Entry.Name <> '..') then
+      begin
+        if (Entry.Attributes and FileAttributeReparsePoint) <> 0 then
+          Exit;
+        if (Entry.Attributes and FileAttributeDirectory) <> 0 then
+        begin
+          Child := AddBackslash(Directory) + Entry.Name;
+          if not SafeInstalledTree(Child) then
+            Exit;
+        end;
+      end;
+    until not FindNext(Entry);
+    Result := True;
+  finally
+    FindClose(Entry);
+  end;
+end;
+
+function InitializeUninstall: Boolean;
+var
+  MarkerPath: String;
+  Marker: AnsiString;
+begin
+  Result := False;
+  if InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) then
+  begin
+    MarkerPath := ExpandConstant('{app}\.gim-desktop-install.json');
+    if LoadStringFromFile(MarkerPath, Marker) then
+      Result := Marker = StableMarker;
+  end;
+  if not Result then
+    MsgBox('A desinstalação foi recusada porque o destino, os arquivos ou a identidade stable não puderam ser confirmados.', mbError, MB_OK);
 end;
 
 function InitializeSetup: Boolean;
