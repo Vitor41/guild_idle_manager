@@ -46,8 +46,11 @@ if ($Uninstall -and $Channel -eq 'stable') {
         catch { Remove-Item -LiteralPath $retryMarker; throw }
     }
     if (Test-Path -LiteralPath $retired) { Remove-Item -LiteralPath $retired -Recurse -Force }
-    $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Guild Idle Manager stable.lnk'
-    if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    if ($desktop) {
+        $shortcut = Join-Path $desktop 'Guild Idle Manager stable.lnk'
+        if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    }
     Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
     Remove-Item -LiteralPath $retryMarker
     return
