@@ -188,7 +188,9 @@ def releases_api_url(config: GitHubReleasesConfig | None = None) -> str | None:
 
 def read_installed_channel(install_directory: Path | None = None) -> str | None:
     """Read the installer-owned marker; never infer a channel from config alone."""
-    directory = install_directory or Path(sys.executable).resolve().parent
+    from app.desktop.paths import desktop_install_root
+
+    directory = install_directory or desktop_install_root(Path(sys.executable))
     marker = directory / ".gim-desktop-install.json"
     try:
         identity = json.loads(marker.read_text(encoding="utf-8"))

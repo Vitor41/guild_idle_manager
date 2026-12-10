@@ -1,7 +1,8 @@
 param(
     [ValidateSet('DEV', 'stable', 'beta')]
     [string]$Channel = 'DEV',
-    [switch]$NoShortcut
+    [switch]$NoShortcut,
+    [switch]$Uninstall
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,6 +11,74 @@ $ErrorActionPreference = 'Stop'
 # install operations so Windows does not keep the target directory in use.
 Set-Location -LiteralPath $PSScriptRoot
 $appVersionFile = Join-Path $PSScriptRoot 'gim-app-version.txt'
+if ($Uninstall -and $Channel -eq 'stable') {
+    $target = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs\GuildIdleManagerStable'))
+    $retired = "$target.removing"
+    $tools = "$target.tools"
+    $retryMarker = Join-Path $tools 'remove-pending.json'
+    $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
+    function Test-OwnedStableRegistration {
+        if (-not (Test-Path -LiteralPath $uninstallKey -ErrorAction Stop)) { return $false }
+        $registration = Get-ItemProperty -LiteralPath $uninstallKey
+        if ($registration.InstallLocation -ne $target -or
+            $registration.UninstallString -ne "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Channel stable -Uninstall") {
+            throw 'Registro de desinstalacao divergente.'
+        }
+        return $true
+    }
+    $registered = Test-OwnedStableRegistration
+    if ((Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $retired)) { throw 'Instalacao e remocao pendente coexistem.' }
+    if (-not (Test-Path -LiteralPath $target -ErrorAction Stop) -and
+        -not (Test-Path -LiteralPath $retired -ErrorAction Stop) -and
+        -not (Test-Path -LiteralPath $retryMarker -ErrorAction Stop)) {
+        if ($registered) { Remove-Item -LiteralPath $uninstallKey }
+        return
+    }
+    $marker = if (Test-Path -LiteralPath $target) { Join-Path $target '.gim-desktop-install.json' } else { $retryMarker }
+    $current = Get-Item -LiteralPath $marker -Force
+    while ($current) {
+        if ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Caminho de desinstalacao invalido.' }
+        $current = if ($current -is [IO.FileInfo]) { $current.Directory } else { $current.Parent }
+    }
+    $identity = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+    if ($identity.product -ne 'org.guildidlemanager.desktop' -or $identity.channel -ne 'stable') { throw 'Instalacao stable nao identificada.' }
+    Add-Type -AssemblyName System.Windows.Forms
+    $answer = [Windows.Forms.MessageBox]::Show('Remover o aplicativo? As campanhas e os dados locais serao preservados.', 'Guild Idle Manager - Desinstalar', 'OKCancel')
+    if ($answer -ne 'OK') { return }
+    $removing = if (Test-Path -LiteralPath $target) { $target } else { $retired }
+    if ((Test-Path -LiteralPath $removing) -and ((Get-Item -LiteralPath $removing -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Pasta redirecionada.' }
+    if ((Test-Path -LiteralPath $removing) -and (Get-ChildItem -LiteralPath $removing -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })) {
+        throw 'Pasta de instalacao contem redirecionamentos.'
+    }
+    Set-Location -LiteralPath $env:LOCALAPPDATA
+    $running = Get-Process GuildIdleManager -ErrorAction SilentlyContinue | Where-Object {
+        -not $_.Path -or $_.Path -eq (Join-Path $target 'GuildIdleManager.exe')
+    }
+    if ($running) { throw 'Feche o Guild Idle Manager stable antes de desinstalar.' }
+    if (Test-Path -LiteralPath $target) {
+        if ((Get-Item -LiteralPath $tools -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Pasta de controle redirecionada.' }
+        if (Test-Path -LiteralPath $retryMarker) {
+            if ((Get-Item -LiteralPath $retryMarker -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Marcador de remocao redirecionado.' }
+            $pending = Get-Content -LiteralPath $retryMarker -Raw | ConvertFrom-Json
+            if ($pending.product -ne $identity.product -or $pending.channel -ne $identity.channel -or $pending.version -ne $identity.version) {
+                throw 'Marcador de remocao diverge da instalacao.'
+            }
+        } else {
+            Copy-Item -LiteralPath $marker -Destination $retryMarker
+        }
+        try { Move-Item -LiteralPath $target -Destination $retired }
+        catch { Remove-Item -LiteralPath $retryMarker; throw }
+    }
+    if (Test-Path -LiteralPath $retired) { Remove-Item -LiteralPath $retired -Recurse -Force }
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    if ($desktop) {
+        $shortcut = Join-Path $desktop 'Guild Idle Manager stable.lnk'
+        if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
+    }
+    Remove-Item -LiteralPath $retryMarker
+    if (Test-OwnedStableRegistration) { Remove-Item -LiteralPath $uninstallKey }
+    return
+}
 if (-not (Test-Path -LiteralPath $appVersionFile -PathType Leaf)) {
     throw "Versao esperada do pacote nao encontrada: $appVersionFile"
 }
@@ -30,21 +99,9 @@ if ($setupResultFile) {
 }
 $source = Join-Path $PSScriptRoot 'GuildIdleManager'
 $extractedBundle = $null
-if (-not (Test-Path -LiteralPath (Join-Path $source 'GuildIdleManager.exe') -PathType Leaf)) {
-    $archive = Join-Path $PSScriptRoot ("GuildIdleManager-$Channel.zip")
-    if (Test-Path -LiteralPath $archive -PathType Leaf) {
-        $extractedBundle = Join-Path $env:TEMP ("GuildIdleManager-$Channel-" + [Guid]::NewGuid().ToString('N'))
-        Expand-Archive -LiteralPath $archive -DestinationPath $extractedBundle
-        $source = Join-Path $extractedBundle 'GuildIdleManager'
-    }
-}
-$exe = Join-Path $source 'GuildIdleManager.exe'
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    throw "Pacote Guild Idle Manager $Channel nao encontrado ao lado deste instalador: $source"
-}
 
 $programs = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs'))
-$target = Join-Path $programs 'GuildIdleManager'
+$target = Join-Path $programs $(if ($Channel -eq 'stable') { 'GuildIdleManagerStable' } else { 'GuildIdleManager' })
 $markerName = '.gim-desktop-install.json'
 $markerValue = (@{ product = 'org.guildidlemanager.desktop'; channel = $Channel; version = $appVersion } | ConvertTo-Json -Compress)
 
@@ -78,6 +135,25 @@ function Assert-ManagedInstall([string]$Path) {
 }
 
 Assert-NoReparsePoint $programs
+if ($Channel -eq 'stable') {
+    if ((Test-Path -LiteralPath "$target.removing") -or (Test-Path -LiteralPath "$target.tools\remove-pending.json")) {
+        throw 'Conclua a desinstalacao pendente antes de instalar novamente.'
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    $data = Join-Path $env:LOCALAPPDATA 'GuildIdleManagerStable'
+    $preview = "Instalar Guild Idle Manager $appVersion?`n`nAplicativo: $target`nDados e campanhas: $data`nAtalho: Guild Idle Manager stable (Area de Trabalho)`n`nRequer Microsoft Edge WebView2 Runtime. Instalacao por usuario."
+    if ([Windows.Forms.MessageBox]::Show($preview, 'Guild Idle Manager - Instalar', 'OKCancel') -ne 'OK') { return }
+    $webviewClients = @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients', 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients', 'HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients')
+    $runtime = foreach ($key in $webviewClients) {
+        if (Test-Path $key) {
+            Get-ChildItem $key | Get-ItemProperty | Where-Object { $_.name -like '*WebView2*' -and $_.pv -and $_.pv -ne '0.0.0.0' }
+        }
+    }
+    if (-not $runtime) {
+        [void][Windows.Forms.MessageBox]::Show('Instale o Microsoft Edge WebView2 Runtime pelo site da Microsoft e execute o Setup novamente.', 'Requisito do Guild Idle Manager')
+        throw 'Microsoft Edge WebView2 Runtime ausente.'
+    }
+}
 $targetExists = Test-Path -LiteralPath $target
 if ($targetExists) { Assert-ManagedInstall $target }
 
@@ -89,6 +165,15 @@ $smokeTempRoot = Join-Path $smokeProfile 'Temp'
 $result = Join-Path $smokeProfile 'campaign-result.txt'
 $backupCreated = $false
 $installCommitted = $false
+$newTargetCreated = $false
+$newUninstallKey = $false
+$newShortcutCreated = $false
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
+$previousRegistration = @{}
+$savedShortcut = $null
+$verificationOnly = $setupResultFile -and $env:GIM_SETUP_NO_SHORTCUT -eq '1'
+$registrationNames = @('DisplayName', 'DisplayVersion', 'InstallLocation', 'UninstallString')
+$newUninstaller = $false
 function Copy-DirectoryContents([string]$SourceDirectory, [string]$DestinationDirectory) {
     Get-ChildItem -LiteralPath $SourceDirectory -Force | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $DestinationDirectory -Recurse -Force
@@ -99,6 +184,18 @@ function Clear-DirectoryContents([string]$Directory) {
 }
 New-Item -ItemType Directory -Path $programs -Force | Out-Null
 try {
+    if (-not (Test-Path -LiteralPath (Join-Path $source 'GuildIdleManager.exe') -PathType Leaf)) {
+        $archive = Join-Path $PSScriptRoot "GuildIdleManager-$Channel.zip"
+        $extractedBundle = Join-Path $env:TEMP "GuildIdleManager-$Channel-$token"
+        Assert-NoReparsePoint $extractedBundle
+        # Use the Windows PowerShell runtime API even if PSModulePath includes PowerShell 7 modules.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $extractedBundle)
+        $source = Join-Path $extractedBundle 'GuildIdleManager'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $source 'GuildIdleManager.exe') -PathType Leaf)) {
+        throw "Pacote Guild Idle Manager $Channel nao encontrado: $source"
+    }
     New-Item -ItemType Directory -Path $staging | Out-Null
     Assert-NoReparsePoint $staging
     Copy-Item -Path (Join-Path $source '*') -Destination $staging -Recurse -Force
@@ -206,9 +303,15 @@ try {
         Copy-DirectoryContents $staging $target
     } else {
         Move-Item -LiteralPath $staging -Destination $target
+        $newTargetCreated = $true
     }
     if (-not $NoShortcut -and $env:GIM_SETUP_NO_SHORTCUT -ne '1') {
         $shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Guild Idle Manager $Channel.lnk"
+        $newShortcutCreated = -not (Test-Path -LiteralPath $shortcutPath)
+        if ($Channel -eq 'stable' -and -not $newShortcutCreated) {
+            Assert-NoReparsePoint $shortcutPath
+            $savedShortcut = [IO.File]::ReadAllBytes($shortcutPath)
+        }
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($shortcutPath)
         $shortcut.TargetPath = Join-Path $target 'GuildIdleManager.exe'
@@ -219,6 +322,32 @@ try {
         Write-Output "Atalho criado em $shortcutPath"
     }
 
+    if ($Channel -eq 'stable') {
+        $tools = "$target.tools"
+        Assert-NoReparsePoint $tools
+        New-Item -ItemType Directory -Path $tools -Force | Out-Null
+        $uninstaller = Join-Path $tools "Uninstall-GuildIdleManager-$token.ps1"
+        $newUninstaller = $true
+        Copy-Item -LiteralPath $PSCommandPath -Destination $uninstaller
+    }
+    if ($Channel -eq 'stable' -and -not $verificationOnly) {
+        $key = $uninstallKey
+        $newUninstallKey = -not (Test-Path -LiteralPath $key)
+        if (-not $newUninstallKey) {
+            $registered = Get-Item -LiteralPath $key
+            foreach ($name in $registrationNames) {
+                if ($registered.GetValueNames() -contains $name) {
+                    $previousRegistration[$name] = @($registered.GetValue($name), $registered.GetValueKind($name))
+                }
+            }
+        }
+        $registrationStarted = $true
+        New-Item -Path $key -Force | Out-Null
+        Set-ItemProperty -LiteralPath $key -Name DisplayName -Value 'Guild Idle Manager'
+        Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value $appVersion
+        Set-ItemProperty -LiteralPath $key -Name InstallLocation -Value $target
+        Set-ItemProperty -LiteralPath $key -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$uninstaller`" -Channel stable -Uninstall"
+    }
     if ($setupResultFile) {
         $setupResult = "SUCCESS|$appVersion|$target|$actualLocalAppData"
         [System.IO.File]::WriteAllText($setupResultFile, $setupResult, [System.Text.UTF8Encoding]::new($false))
@@ -240,6 +369,39 @@ try {
 
     Write-Output "Instalacao concluida em $target"
 } catch {
+    $installError = $_
+    $rollbackErrors = [Collections.Generic.List[string]]::new()
+    if (-not $installCommitted -and $Channel -eq 'stable') {
+      try {
+        if ($newUninstallKey -and (Test-Path -LiteralPath $uninstallKey)) {
+            Remove-Item -LiteralPath $uninstallKey
+        } elseif ($registrationStarted) {
+            $registered = Get-Item -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
+            if ($registered) {
+                foreach ($name in $registrationNames) {
+                    if ($previousRegistration.ContainsKey($name)) {
+                        $registered.SetValue($name, $previousRegistration[$name][0], $previousRegistration[$name][1])
+                    } else {
+                        $registered.DeleteValue($name, $false)
+                    }
+                }
+            }
+        }
+      } catch { $rollbackErrors.Add("Registro: $($_.Exception.Message)") }
+      try {
+        if ($newShortcutCreated -and (Test-Path -LiteralPath $shortcutPath)) {
+            Remove-Item -LiteralPath $shortcutPath
+        } elseif ($null -ne $savedShortcut) {
+            [IO.File]::WriteAllBytes($shortcutPath, $savedShortcut)
+        }
+      } catch { $rollbackErrors.Add("Atalho: $($_.Exception.Message)") }
+    }
+    if (-not $installCommitted -and $newTargetCreated) {
+      try {
+        Assert-ManagedInstall $target
+        Remove-Item -LiteralPath $target -Recurse -Force
+      } catch { $rollbackErrors.Add("Arquivos novos: $($_.Exception.Message)") }
+    }
     if (-not $installCommitted -and $backupCreated -and (Test-Path -LiteralPath $backup)) {
         try {
             if (Test-Path -LiteralPath $target) { Clear-DirectoryContents $target }
@@ -248,14 +410,20 @@ try {
             Assert-ManagedInstall $target
             Remove-Item -LiteralPath $backup -Recurse -Force
         } catch {
-            # Preserve the verified backup if rollback cannot restore in place.
+            $rollbackErrors.Add("Arquivos anteriores (backup $backup): $($_.Exception.Message)")
         }
     }
+    if (-not $installCommitted -and $newUninstaller -and $rollbackErrors.Count -eq 0) {
+        try { if (Test-Path -LiteralPath $uninstaller) { Remove-Item -LiteralPath $uninstaller } }
+        catch { $rollbackErrors.Add("Desinstalador novo: $($_.Exception.Message)") }
+    }
+    $rollbackDetail = $rollbackErrors -join ' | '
     if ($setupResultFile) {
-        $failure = "ERROR|$($_.Exception.Message)|$($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)|$($_.ScriptStackTrace)"
+        $failure = "ERROR|$($installError.Exception.Message)|$($installError.InvocationInfo.ScriptName):$($installError.InvocationInfo.ScriptLineNumber)|$($installError.ScriptStackTrace)|$rollbackDetail"
         [System.IO.File]::WriteAllText($setupResultFile, $failure, [System.Text.UTF8Encoding]::new($false))
     }
-    throw
+    if ($rollbackDetail) { Write-Warning $rollbackDetail }
+    throw $installError
 } finally {
     Remove-Item Env:GIM_SMOKE_RESULT -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $result) { Remove-Item -LiteralPath $result -Force }

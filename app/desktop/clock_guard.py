@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
+from app.desktop.paths import desktop_data_folder
 from pathlib import Path
 import sqlite3
 from math import floor
@@ -130,7 +131,7 @@ def default_anchor_store() -> DpapiAnchorStore:
     local_app_data = os.environ.get("LOCALAPPDATA")
     if not local_app_data:
         raise ClockAnchorError("A pasta de dados local não está disponível para verificar o horário da campanha.")
-    return DpapiAnchorStore(Path(local_app_data) / "GuildIdleManager" / "clock-guard")
+    return DpapiAnchorStore(Path(local_app_data) / desktop_data_folder() / "clock-guard")
 
 
 def _as_utc(value: datetime) -> datetime:

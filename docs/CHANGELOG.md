@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## 1.0.1 — Canal Windows stable assinado
+
+- Separa os canais DEV e stable e promove para PRD o mesmo código que passou pela DEV.
+- Permite ao launcher stable verificar a assinatura e a integridade do instalador, oferecer a atualização e reabrir a seleção de campanhas depois da instalação.
+- Mantém os dados das campanhas fora da pasta substituída pelo instalador.
+
 ## 0.12.0 — Equipamentos e interface
 
 - Renova a seleção de equipamentos com prévia de troca e confirmação. Se houver perda de resposta, o jogo consulta o estado antes de permitir outra tentativa.

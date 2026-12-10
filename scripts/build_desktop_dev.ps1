@@ -5,7 +5,8 @@ param(
     [string]$GitHubOwner = 'Vitor41',
     [string]$GitHubRepo = 'guild_idle_manager',
     [string]$GitHubPublicKeyBase64,
-    [string]$PythonPath
+    [string]$PythonPath,
+    [switch]$PayloadOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +83,7 @@ if (-not [string]::IsNullOrWhiteSpace($GitHubPublicKeyBase64)) {
 $distributionConfigFile = Join-Path $buildRoot 'gim-release-config.json'
 $distributionConfig = [ordered]@{
     schema_version = 1
+    channel = $Channel
     owner = $GitHubOwner
     repo = $GitHubRepo
     public_key_b64 = $GitHubPublicKeyBase64
@@ -97,6 +99,8 @@ $env:GIM_BUILD_RELEASE_CONFIG_FILE = $distributionConfigFile
 try {
     & $python (Join-Path $repo 'scripts\verify_build_python_ssl.py')
     if ($LASTEXITCODE -ne 0) { throw 'Use uma distribuicao oficial do CPython sem patch externo em ssl.py.' }
+    & $python -c "import _tkinter, tkinter; root = tkinter.Tk(); print(root.tk.call('package', 'require', 'Tk')); root.destroy()"
+    if ($LASTEXITCODE -ne 0) { throw 'O Python de build precisa de tkinter, _tkinter e Tcl/Tk funcionais. O launcher depende deles.' }
     & $python -m PyInstaller --noconfirm --clean --distpath $buildRoot --workpath (Join-Path $buildRoot 'pyinstaller-work') (Join-Path $repo 'packaging\desktop\GuildIdleManager.spec')
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller terminou com codigo $LASTEXITCODE" }
 
@@ -183,6 +187,7 @@ $appVersion = $versionMatch.Groups[1].Value
     [System.Text.UTF8Encoding]::new($false)
 )
 Copy-Item -LiteralPath (Join-Path $buildRoot 'GuildIdleManager') -Destination $packageRoot -Recurse
+if ($PayloadOnly) { return }
 Copy-Item -LiteralPath (Join-Path $repo 'packaging\desktop\Install-Desktop-Dev.ps1') -Destination $packageRoot
 Copy-Item -LiteralPath (Join-Path $repo 'docs\DEV_DESKTOP.md') -Destination $packageRoot
 $zipName = "GuildIdleManager-$Channel.zip"

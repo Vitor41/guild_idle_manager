@@ -58,7 +58,7 @@ class LauncherUpdateFlowTests(unittest.TestCase):
         root.update_idletasks.assert_called_once_with()
         root.destroy.assert_called_once_with()
 
-    def test_download_false_verifies_signed_manifest_without_downloading_setup(self):
+    def test_stable_ignores_newer_dev_and_checks_its_own_trust_key_without_downloading_setup(self):
         private = Ed25519PrivateKey.generate()
         public = private.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
         setup = b"verified setup"
@@ -80,7 +80,10 @@ class LauncherUpdateFlowTests(unittest.TestCase):
 
         def request(url, _limit, *, api_json=False):
             if api_json:
-                return json.dumps([release]).encode()
+                return json.dumps([
+                    {"tag_name": "DEV-v9.9.9", "draft": False, "prerelease": True, "assets": []},
+                    release,
+                ]).encode()
             if url.endswith("Setup.exe"):
                 raise AssertionError("download=False must not download the Setup")
             return bodies[url]
@@ -91,6 +94,17 @@ class LauncherUpdateFlowTests(unittest.TestCase):
         self.assertTrue(status["available"])
         self.assertFalse(status["install_enabled"])
         self.assertEqual(status["available_version"], "1.2.0")
+
+        wrong_key = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
+        wrong_config = updates.GitHubReleasesConfig(
+            config.owner, config.repo, config.channel,
+            base64.b64encode(wrong_key).decode(), config.manifest_asset,
+        )
+        with patch.object(updates, "_request_bytes", side_effect=request), self.assertLogs("gim.update", level="ERROR"):
+            status, prepared = updates.check_for_update("1.0.0", "stable", config=wrong_config, download=False)
+        self.assertIsNone(prepared)
+        self.assertTrue(status["failed"])
+        self.assertFalse(status["install_enabled"])
 
     def test_cancelled_stream_deletes_partial_file_and_reports_progress(self):
         payload = b"x" * (updates._READ_CHUNK + 10)

@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
@@ -56,6 +58,49 @@ class PublishDevReleaseWorkflowTests(unittest.TestCase):
     def test_workflow_has_no_ambiguous_env_variable_colon_interpolation(self):
         ambiguous = re.findall(r"\$env:[A-Za-z_][A-Za-z0-9_]*:", self.workflow_text)
         self.assertEqual(ambiguous, [])
+
+    def test_dev_installer_extracts_zip_with_windows_powershell_without_archive_module(self):
+        powershell = shutil.which("powershell")
+        if powershell is None:
+            self.skipTest("Windows PowerShell is required")
+        installer = (ROOT / "packaging" / "desktop" / "Install-Desktop-Dev.ps1").read_text(encoding="utf-8")
+        extract = re.search(
+            r"(?m)^\s*(Add-Type -AssemblyName System\.IO\.Compression\.FileSystem\n"
+            r"\s*\[IO\.Compression\.ZipFile\]::ExtractToDirectory\(\$archive, \$extractedBundle\))$",
+            installer,
+        )
+        self.assertIsNotNone(extract)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            archive = root / "input.zip"
+            target = root / "new-staging"
+            with ZipFile(archive, "w") as fixture:
+                fixture.writestr("GuildIdleManager/GuildIdleManager.exe", b"fixture")
+            code = (
+                "$ErrorActionPreference = 'Stop'; "
+                "$archive = $env:GIM_TEST_ARCHIVE; "
+                "$extractedBundle = $env:GIM_TEST_TARGET; "
+                + extract.group(1)
+            )
+            environment = {
+                **os.environ, "PSModulePath": str(root),
+                "GIM_TEST_ARCHIVE": str(archive), "GIM_TEST_TARGET": str(target),
+            }
+            result = subprocess.run(
+                [powershell, "-NoProfile", "-Command", code],
+                check=False, capture_output=True, text=True, env=environment,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((target / "GuildIdleManager" / "GuildIdleManager.exe").read_bytes(), b"fixture")
+            with ZipFile(archive, "w") as fixture:
+                fixture.writestr("../escaped.txt", b"must remain within the staging folder")
+            rejected = subprocess.run(
+                [powershell, "-NoProfile", "-Command", code],
+                check=False, capture_output=True, text=True,
+                env={**environment, "GIM_TEST_TARGET": str(root / "malformed-staging")},
+            )
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertFalse((root / "escaped.txt").exists())
 
     def test_signer_receives_version_sidecar_from_the_same_release_package(self):
         assignment = re.search(

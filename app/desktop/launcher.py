@@ -21,7 +21,8 @@ from urllib.parse import urlsplit
 
 import uvicorn
 
-from app.desktop.paths import user_data_directory, user_log_directory
+from app.core.version import APP_VERSION
+from app.desktop.paths import desktop_data_folder, user_data_directory, user_log_directory
 
 
 class DesktopAlreadyRunningError(RuntimeError):
@@ -33,6 +34,8 @@ def _instance_mutex_name(local_app_data: str | None = None) -> str:
     if not profile_root:
         raise RuntimeError("A pasta de dados local não está disponível.")
     identity = os.path.normcase(os.path.abspath(profile_root)).encode("utf-8")
+    if desktop_data_folder() == "GuildIdleManagerStable":
+        identity += b"\\GuildIdleManagerStable"
     suffix = hashlib.sha256(identity).hexdigest()[:24]
     return f"Local\\GuildIdleManager-{suffix}"
 
@@ -173,11 +176,14 @@ def _skip_pywebview_early_webview_focus(webview_module=None) -> None:
 def _verified_update_handoff(
     installer_path: Path,
     parent_pid: int,
-    expected_version: str | None = None,
+    expected_version: str,
+    expected_sha256: str,
 ) -> None:
     """Wait for this app to exit, then open only the already verified Setup."""
     if os.name != "nt":
         raise RuntimeError("A instalação de releases só está disponível no Windows.")
+    if len(expected_sha256) != 64 or any(char not in "0123456789abcdefABCDEF" for char in expected_sha256):
+        raise ValueError("SHA256 esperado do Setup inválido.")
     installer = installer_path.resolve(strict=True)
     temp_root = Path(tempfile.gettempdir()).resolve()
     staging = installer.parent
@@ -194,13 +200,17 @@ $staging = [IO.Path]::GetDirectoryName($setup)
 $setupStdout = Join-Path $staging 'setup.stdout.log'
 $setupStderr = Join-Path $staging 'setup.stderr.log'
 $expectedLocalAppData = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
-$installDirectory = Join-Path $expectedLocalAppData 'Programs\GuildIdleManager'
-$handoffLockPath = Join-Path $expectedLocalAppData 'GuildIdleManager\locks\update-handoff.lock'
+$dataFolder = '__DATA_FOLDER__'
+$installDirectory = Join-Path (Join-Path $expectedLocalAppData 'Programs') $dataFolder
+$runtimeDirectory = if ($dataFolder -eq 'GuildIdleManagerStable') { Join-Path $installDirectory 'runtime' } else { $installDirectory }
+$handoffLockPath = Join-Path (Join-Path $expectedLocalAppData $dataFolder) 'locks\update-handoff.lock'
 $mutexName = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__MUTEX__'))
 $readyFile = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__READY__'))
 $setupResult = Join-Path $staging ('.setup-result-' + [Guid]::NewGuid().ToString('N') + '.txt')
 $parentPid = __PID__
 $setupStarted = $false
+$setupIntegrityRejected = $false
+$previousExeHash = $null
 $setupExitCode = $null
 $handoffLock = $null
 $updateMutex = $null
@@ -225,6 +235,16 @@ function Write-SetupOutputToHandoffLog([string]$path, [string]$streamName) {
             Write-HandoffLog "SETUP-$streamName" ([string]$_)
         }
     }
+}
+function Get-HandoffSha256([IO.Stream]$stream) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+    finally { $sha.Dispose() }
+}
+function Get-HandoffFileSha256([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    try { return (Get-HandoffSha256 $stream) }
+    finally { $stream.Dispose() }
 }
 try {
     New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($handoffLockPath)) -Force | Out-Null
@@ -256,19 +276,32 @@ try {
     $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
     if ($parent -and -not $parent.WaitForExit(30000)) {
         Write-HandoffLog 'ERROR' "Application PID $parentPid did not exit after 30 seconds; setup preserved"
-        Show-HandoffMessage "O Guild Idle Manager ainda não encerrou completamente. O Setup foi preservado em:`n$setup`n`nFeche o processo GuildIdleManager pelo Gerenciador de Tarefas e execute o Setup manualmente. Registro: $logFile" 'Warning'
+        Show-HandoffMessage "O Guild Idle Manager ainda não encerrou completamente. Feche o jogo e tente atualizar novamente pelo launcher.`nRegistro: $logFile" 'Warning'
         return
     }
     Write-HandoffLog 'INFO' "Application PID $parentPid exited; starting verified Setup visibly as the current user"
+    if ($dataFolder -eq 'GuildIdleManagerStable') {
+        $previousExe = Join-Path $runtimeDirectory 'GuildIdleManager.exe'
+        $previousExeHash = Get-HandoffFileSha256 $previousExe
+    }
     if (Test-Path -LiteralPath $setupResult) {
         Remove-Item -LiteralPath $setupResult -Force
     }
     $env:GIM_SETUP_RESULT = $setupResult
     $env:GIM_SETUP_EXPECTED_LOCALAPPDATA = $expectedLocalAppData
+    $setupStream = $null
     try {
+        $setupIntegrityRejected = $true
+        # Keep Windows from allowing writes or file replacement between hash and launch.
+        $setupStream = [IO.File]::Open($setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        if ((Get-HandoffSha256 $setupStream) -ine '__EXPECTED_SHA256__') {
+            throw 'O SHA256 do Setup diverge do manifesto verificado.'
+        }
+        $setupIntegrityRejected = $false
         $process = Start-Process -FilePath $setup -WorkingDirectory $staging -PassThru -Wait -WindowStyle Normal `
             -RedirectStandardOutput $setupStdout -RedirectStandardError $setupStderr
     } finally {
+        if ($null -ne $setupStream) { $setupStream.Dispose() }
         Remove-Item Env:GIM_SETUP_RESULT -ErrorAction SilentlyContinue
         Remove-Item Env:GIM_SETUP_EXPECTED_LOCALAPPDATA -ErrorAction SilentlyContinue
     }
@@ -286,8 +319,10 @@ try {
             throw 'O Setup terminou sem confirmar a instalacao do pacote.'
         }
         $setupResultText = Get-Content -LiteralPath $setupResult -Raw
-        $expectedResultPrefix = "SUCCESS|$expectedVersion|$installDirectory|$expectedLocalAppData"
-        if (-not $setupResultText.StartsWith($expectedResultPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        $fields = $setupResultText.Split('|')
+        if ($fields.Count -ne 4 -or $fields[0] -cne 'SUCCESS' -or $fields[1] -cne $expectedVersion -or
+            -not [string]::Equals($fields[2], $installDirectory, [StringComparison]::OrdinalIgnoreCase) -or
+            -not [string]::Equals($fields[3], $expectedLocalAppData, [StringComparison]::OrdinalIgnoreCase)) {
             throw "O Setup nao confirmou a versao e o perfil temporario esperados: $($setupResultText.Trim())"
         }
         Write-HandoffLog 'INFO' "Installer confirmed target profile and version: $setupResultText"
@@ -298,10 +333,14 @@ try {
             throw "Setup terminou sem o marcador de instalacao esperado em $installMarker"
         }
         $installedIdentity = Get-Content -LiteralPath $installMarker -Raw | ConvertFrom-Json
+        $expectedChannel = if ($dataFolder -eq 'GuildIdleManagerStable') { 'stable' } else { '__INSTALLED_CHANNEL__' }
+        if ($installedIdentity.product -cne 'org.guildidlemanager.desktop' -or $installedIdentity.channel -cne $expectedChannel) {
+            throw 'O marcador da instalação não corresponde ao produto e canal esperados.'
+        }
         if ($installedIdentity.version -ne $expectedVersion) {
             throw "Setup terminou com a versao instalada '$($installedIdentity.version)', esperada '$expectedVersion'."
         }
-        $installedExe = Join-Path $installDirectory 'GuildIdleManager.exe'
+        $installedExe = Join-Path $runtimeDirectory 'GuildIdleManager.exe'
         $versionProbe = Join-Path $staging ('.installed-version-' + [Guid]::NewGuid().ToString('N') + '.txt')
         if (Test-Path -LiteralPath $versionProbe) {
             Remove-Item -LiteralPath $versionProbe -Force
@@ -328,17 +367,21 @@ try {
         $updateMutex.Dispose()
         $updateMutex = $null
         Write-HandoffLog 'INFO' 'Starting updated campaign selector through the installed shortcut target'
-        Start-Process -FilePath $installedExe -ArgumentList '--play' -WorkingDirectory $installDirectory -WindowStyle Normal | Out-Null
+        Start-Process -FilePath $installedExe -ArgumentList '--play' -WorkingDirectory $runtimeDirectory -WindowStyle Normal | Out-Null
     }
     if ($setupExitCode -ne 0) {
-        Show-HandoffMessage "O Setup terminou com o código $setupExitCode. O arquivo foi preservado para uma nova tentativa em:`n$setup`n`nRegistro: $logFile" 'Warning'
+        Show-HandoffMessage "O Setup terminou com o código $setupExitCode. Tente atualizar novamente pelo launcher.`nRegistro: $logFile" 'Warning'
     }
 } catch {
     if ($setupStarted) { $setupExitCode = 1 }
     Write-SetupOutputToHandoffLog $setupStdout 'STDOUT'
     Write-SetupOutputToHandoffLog $setupStderr 'STDERR'
     Write-HandoffLog 'ERROR' "Handoff failed: $($_.Exception.ToString()); setup preserved at $setup"
-    Show-HandoffMessage "Não foi possível abrir o Setup validado. O arquivo foi preservado para uma tentativa manual em:`n$setup`n`nMotivo: $($_.Exception.Message)`n`nRegistro: $logFile" 'Error'
+    if ($setupIntegrityRejected) {
+        Show-HandoffMessage "Não foi possível confirmar a integridade do instalador. Ele não foi executado. Abra o launcher e faça um novo download verificado.`nRegistro: $logFile" 'Error'
+    } else {
+        Show-HandoffMessage "Não foi possível concluir a atualização. Tente novamente pelo launcher.`nMotivo: $($_.Exception.Message)`nRegistro: $logFile" 'Error'
+    }
 } finally {
     if ($updateMutex -ne $null) {
         if ($mutexAcquired) { try { $updateMutex.ReleaseMutex() } catch { } }
@@ -346,6 +389,27 @@ try {
     }
     if ($handoffLock -ne $null) {
         $handoffLock.Dispose()
+    }
+    if ($setupStarted -and $setupExitCode -ne 0 -and $dataFolder -eq 'GuildIdleManagerStable') {
+        try {
+            $oldExe = Join-Path $runtimeDirectory 'GuildIdleManager.exe'
+            $oldMarker = Join-Path $installDirectory '.gim-desktop-install.json'
+            foreach ($candidate in @($oldExe, $oldMarker)) {
+                $item = Get-Item -LiteralPath $candidate -Force
+                while ($item) {
+                    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Caminho de recuperação redirecionado.' }
+                    $item = if ($item -is [IO.FileInfo]) { $item.Directory } else { $item.Parent }
+                }
+            }
+            $oldIdentity = Get-Content -LiteralPath $oldMarker -Raw | ConvertFrom-Json
+            if ($oldIdentity.product -ceq 'org.guildidlemanager.desktop' -and
+                $oldIdentity.channel -ceq 'stable' -and $oldIdentity.version -ceq '__PREVIOUS_VERSION__' -and
+                $previousExeHash -and (Get-HandoffFileSha256 $oldExe) -ceq $previousExeHash) {
+                Start-Process -FilePath $oldExe -ArgumentList '--play' -WorkingDirectory $runtimeDirectory -WindowStyle Normal | Out-Null
+            }
+        } catch {
+            Write-HandoffLog 'WARNING' "Previous stable installation could not be reopened: $($_.Exception.Message)"
+        }
     }
     $temp = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
     $full = [IO.Path]::GetFullPath($staging)
@@ -366,12 +430,26 @@ try {
         base64.b64encode((expected_version or "").encode("utf-8")).decode("ascii"),
     )
     helper = helper.replace("__PID__", str(parent_pid))
+    helper = helper.replace("__DATA_FOLDER__", desktop_data_folder())
+    helper = helper.replace("__EXPECTED_SHA256__", expected_sha256)
+    helper = helper.replace("__PREVIOUS_VERSION__", APP_VERSION)
+    from app.services.github_releases import read_installed_channel
+
+    helper = helper.replace("__INSTALLED_CHANNEL__", read_installed_channel() or "DEV")
     mutex_name = _instance_mutex_name()
     helper = helper.replace("__MUTEX__", base64.b64encode(mutex_name.encode("utf-8")).decode("ascii"))
     ready_file = staging / ".handoff-ready"
     ready_file.unlink(missing_ok=True)
     helper = helper.replace("__READY__", base64.b64encode(str(ready_file).encode("utf-8")).decode("ascii"))
-    encoded = base64.b64encode(helper.encode("utf-16le")).decode("ascii")
+    helper_env = {**os.environ}
+    helper_env["GIM_UPDATE_HANDOFF_SCRIPT_B64"] = base64.b64encode(helper.encode("utf-8")).decode("ascii")
+    # The full EncodedCommand can exceed CreateProcessW's command-line limit.
+    bootstrap = (
+        "$body = $env:GIM_UPDATE_HANDOFF_SCRIPT_B64; "
+        "Remove-Item Env:GIM_UPDATE_HANDOFF_SCRIPT_B64; "
+        "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($body))))"
+    )
+    encoded = base64.b64encode(bootstrap.encode("utf-16le")).decode("ascii")
     windows = Path(os.environ.get("WINDIR", r"C:\Windows"))
     powershell = windows / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     _append_update_handoff_log(log_file, "INFO", f"Launcher received verified Setup handoff; pid={parent_pid}; setup={installer}")
@@ -382,8 +460,9 @@ try {
     try:
         with log_file.open("a", encoding="utf-8") as helper_output:
             process = subprocess.Popen(
-                [str(powershell), "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+                [str(powershell), "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
                 cwd=str(staging),
+                env=helper_env,
                 close_fds=True,
                 stdout=helper_output,
                 stderr=subprocess.STDOUT,
@@ -484,10 +563,10 @@ def run() -> None:
 
         app.state.request_local_checkout_restart = request_local_checkout_restart
 
-        def request_verified_update_install(installer_path: Path, expected_version: str) -> None:
+        def request_verified_update_install(installer_path: Path, expected_version: str, expected_sha256: str) -> None:
             logging.info("Verified update install callback received: installer=%s", installer_path)
             try:
-                _verified_update_handoff(installer_path, os.getpid(), expected_version)
+                _verified_update_handoff(installer_path, os.getpid(), expected_version, expected_sha256)
             except Exception as exc:
                 logging.exception("Could not start the verified Setup handoff")
                 ctypes.windll.user32.MessageBoxW(

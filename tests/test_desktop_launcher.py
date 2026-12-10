@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import base64
+import hashlib
 
 from app.desktop import launcher
 
@@ -107,7 +108,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             isolated_local_app_data.mkdir()
 
             def start_helper(command, **_kwargs):
-                helper_text = base64.b64decode(command[-1]).decode("utf-16le")
+                helper_text = base64.b64decode(_kwargs["env"]["GIM_UPDATE_HANDOFF_SCRIPT_B64"]).decode("utf-8")
                 ready_match = re.search(r"\$readyFile = \[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([^']+)'\)\)", helper_text)
                 self.assertIsNotNone(ready_match, helper_text)
                 ready_path = Path(base64.b64decode(ready_match.group(1)).decode("utf-8"))
@@ -125,13 +126,24 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             with patch.dict(os.environ, {"WINDIR": str(windows_dir), "LOCALAPPDATA": str(isolated_local_app_data)}), \
                  patch.object(launcher, "user_log_directory", return_value=test_logs), \
                  patch.object(launcher.subprocess, "Popen", side_effect=start_helper) as popen:
-                launcher._verified_update_handoff(installer, 1234, "0.6.2")
+                launcher._verified_update_handoff(installer, 1234, "0.6.2", hashlib.sha256(installer.read_bytes()).hexdigest())
 
             command = popen.call_args.args[0]
-            helper = base64.b64decode(command[-1]).decode("utf-16le")
+            bootstrap = base64.b64decode(command[-1]).decode("utf-16le")
+            self.assertIn("Remove-Item Env:GIM_UPDATE_HANDOFF_SCRIPT_B64", bootstrap)
+            self.assertNotIn("-ExecutionPolicy", command)
+            self.assertLess(len(command[-1]), 2048)
+            helper = base64.b64decode(popen.call_args.kwargs["env"]["GIM_UPDATE_HANDOFF_SCRIPT_B64"]).decode("utf-8")
             self.assertIn("Write-HandoffLog", helper)
             self.assertIn("FromBase64String", helper)
-            self.assertIn("$handoffLockPath = Join-Path $expectedLocalAppData 'GuildIdleManager\\locks\\update-handoff.lock'", helper)
+            self.assertIn("$dataFolder = 'GuildIdleManager'", helper)
+            self.assertIn("$fields.Count -ne 4", helper)
+            self.assertIn("[string]::Equals($fields[2], $installDirectory", helper)
+            self.assertIn("[string]::Equals($fields[3], $expectedLocalAppData", helper)
+            self.assertIn("$installedIdentity.product -cne 'org.guildidlemanager.desktop'", helper)
+            self.assertIn("$oldIdentity.channel -ceq 'stable'", helper)
+            self.assertNotIn("Get-FileHash", helper)
+            self.assertIn("$handoffLockPath = Join-Path (Join-Path $expectedLocalAppData $dataFolder) 'locks\\update-handoff.lock'", helper)
             self.assertIn("$updateMutex.WaitOne()", helper)
             self.assertIn("$mutexAcquired = $true", helper)
             self.assertIn("$logFile =", helper)
@@ -145,7 +157,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             self.assertIn("Setup finished with exit code", helper)
             self.assertIn("Installed version verified", helper)
             self.assertIn(base64.b64encode(b"0.6.2").decode("ascii"), helper)
-            self.assertIn("$installDirectory = Join-Path $expectedLocalAppData 'Programs\\GuildIdleManager'", helper)
+            self.assertIn("$installDirectory = Join-Path (Join-Path $expectedLocalAppData 'Programs') $dataFolder", helper)
             self.assertRegex(helper, r"\$setupResult = Join-Path \$staging \('\.setup-result-' \+ \[Guid\]::NewGuid\(\)")
             self.assertIn("Remove-Item -LiteralPath $setupResult -Force", helper)
             self.assertLess(helper.index("Remove-Item -LiteralPath $setupResult -Force"), helper.index("$process = Start-Process -FilePath $setup"))
@@ -198,7 +210,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
                 "        $message, 'Guild Idle Manager', 'OK', $icon\n"
                 "    ) | Out-Null\n"
                 "}",
-                "function Show-HandoffMessage([string]$message, [string]$icon) {}",
+                "function Show-HandoffMessage([string]$message, [string]$icon) { Write-HandoffLog 'UI' $message }",
             )
             setup_start = (
                 "$process = Start-Process -FilePath $setup -WorkingDirectory $staging -PassThru -Wait -WindowStyle Normal `\n"
@@ -207,7 +219,14 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             self.assertIn(setup_start, simulated)
             simulated = simulated.replace(
                 setup_start,
-                "throw [System.InvalidOperationException]::new('Simulated SmartScreen blocked Setup')",
+                "try {\n"
+                "    $attempt = [IO.File]::Open($setup, [IO.FileMode]::Open, "
+                "[IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)\n"
+                "    $attempt.Dispose()\n"
+                "    throw 'Setup bytes were writable at launch'\n"
+                "} catch [IO.IOException] {\n"
+                "    throw [System.InvalidOperationException]::new('Simulated SmartScreen blocked Setup')\n"
+                "}",
             )
             simulated_file = Path(windows_dir) / "simulated-handoff.ps1"
             simulated_file.write_text(simulated, encoding="utf-8")
@@ -223,6 +242,22 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             self.assertIn("Simulated SmartScreen blocked Setup", handoff_log)
             self.assertIn(str(installer), handoff_log)
             self.assertTrue(installer.is_file(), "Failed handoff must preserve the verified Setup")
+            original = installer.read_bytes()
+            try:
+                installer.write_bytes(b"changed after preparation")
+                rejected = subprocess.run(
+                    [str(real_powershell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(simulated_file)],
+                    capture_output=True, text=True, check=False, env=isolated_environment,
+                )
+                self.assertEqual(rejected.returncode, 0, rejected.stderr)
+                log = (test_logs / "update-handoff.log").read_text(encoding="utf-8")
+                rejected_log = log[len(handoff_log):]
+                self.assertIn("SHA256 do Setup diverge", rejected_log)
+                self.assertIn("novo download verificado", rejected_log)
+                self.assertNotIn("tentativa manual", rejected_log)
+                self.assertEqual(log.count("Simulated SmartScreen blocked Setup"), handoff_log.count("Simulated SmartScreen blocked Setup"))
+            finally:
+                installer.write_bytes(original)
 
             fake_setup = Path(windows_dir) / "simulated-setup.ps1"
             fake_setup.write_text(
@@ -368,7 +403,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
                  patch.object(launcher, "user_log_directory", return_value=test_logs), \
                  patch.object(launcher.subprocess, "Popen", side_effect=OSError("simulated helper failure")):
                 with self.assertRaisesRegex(OSError, "simulated helper failure"):
-                    launcher._verified_update_handoff(installer, 1234)
+                    launcher._verified_update_handoff(installer, 1234, "0.6.2", "a" * 64)
 
             handoff_log = (test_logs / "update-handoff.log").read_text(encoding="utf-8")
             self.assertIn("Launcher received verified Setup handoff", handoff_log)
