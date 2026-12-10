@@ -203,7 +203,7 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 
 ## Lote DEV 0.12 e Windows 1.0
 
-**Status corrente:** ML-058–063 aprovadas cumulativamente por CR e DA no runtime `8e13e731055507576c58650a4663a4746fa07b3f`. A DA confirmou equipar a 200%, compra nas Docas, ambos os modos na Vigília e o teto de 25% na Central, em campanhas descartáveis e com os limites de cobertura registrados no relatório visual. A DEV 0.12.0 aguarda revisão do candidato de versão e publicação. ML-064 segue na trilha local Windows 1.0.
+**Status corrente:** ML-058–063 aprovadas cumulativamente por CR e DA no runtime `8e13e731055507576c58650a4663a4746fa07b3f`. A DA confirmou equipar a 200%, compra nas Docas, ambos os modos na Vigília e o teto de 25% na Central, em campanhas descartáveis e com os limites de cobertura registrados no relatório visual. A DEV 0.12.0 foi entregue pelo PR 27 (merge `c3705b8271b5be8d6ca0b41add11e78a18c2063c`), com o workflow `48452224934` concluído com sucesso. A prévia `DEV-v0.12.0` foi publicada no GitHub. A coordenação verificou independentemente a assinatura Ed25519 do manifesto e o SHA256 do Setup `5abd25505704c6bc198da858d9429e9d3385e4890b2aab65e32f784752486eb3`. ML-064 segue na trilha local Windows 1.0, com os smokes do binário aprovados e o empacotamento e a validação do Setup stable pendentes.
 
 - **ML-058 | Mercado** (`image(20261209-180136).png`): compactar o card de Kit de Suprimentos, alinhar quantidade, MAX e Vender e agrupar preço unitário, total e prazo sem suprimir dados.
 - **ML-059 | Docas** (`image(20261209-180138).png`): cards compactos em duas colunas quando couber, ou uma em largura estreita; preservar dados, separar raridade dos detalhes e alinhar Quantidade e Comprar.
