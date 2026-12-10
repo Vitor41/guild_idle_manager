@@ -40,8 +40,15 @@ if ($Uninstall -and $Channel -eq 'stable') {
     if ($running) { throw 'Feche o Guild Idle Manager stable antes de desinstalar.' }
     if (Test-Path -LiteralPath $target) {
         if ((Get-Item -LiteralPath $tools -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Pasta de controle redirecionada.' }
-        if (Test-Path -LiteralPath $retryMarker) { throw 'Remocao pendente ja registrada.' }
-        Copy-Item -LiteralPath $marker -Destination $retryMarker
+        if (Test-Path -LiteralPath $retryMarker) {
+            if ((Get-Item -LiteralPath $retryMarker -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Marcador de remocao redirecionado.' }
+            $pending = Get-Content -LiteralPath $retryMarker -Raw | ConvertFrom-Json
+            if ($pending.product -ne $identity.product -or $pending.channel -ne $identity.channel -or $pending.version -ne $identity.version) {
+                throw 'Marcador de remocao diverge da instalacao.'
+            }
+        } else {
+            Copy-Item -LiteralPath $marker -Destination $retryMarker
+        }
         try { Move-Item -LiteralPath $target -Destination $retired }
         catch { Remove-Item -LiteralPath $retryMarker; throw }
     }
