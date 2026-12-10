@@ -1,5 +1,11 @@
 # Histórico de alterações
 
+## 1.0.1 — Canal Windows stable assinado
+
+- Separa os canais DEV e stable e promove para PRD o mesmo código que passou pela DEV.
+- Permite ao launcher stable verificar a assinatura e a integridade do instalador, oferecer a atualização e reabrir a seleção de campanhas depois da instalação.
+- Mantém os dados das campanhas fora da pasta substituída pelo instalador.
+
 ## 0.11.0 — Portais regionais e interface
 
 - Acrescenta portais nas novas regras regionais com chance-base de 8%, acréscimos por falhas elegíveis até 20% e bônus dos Exploradores até o limite total de 25%; preserva ciclos legados já materializados.
