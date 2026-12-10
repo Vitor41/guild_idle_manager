@@ -7,11 +7,14 @@
 #ifndef MarkerFile
   #error MarkerFile is required
 #endif
+#ifndef StableVersion
+  #define StableVersion "1.0.0"
+#endif
 
 [Setup]
 AppId=org.guildidlemanager.stable
 AppName=Guild Idle Manager
-AppVersion=1.0.0
+AppVersion={#StableVersion}
 DefaultDirName={localappdata}\Programs\GuildIdleManagerStable
 DisableDirPage=yes
 UsePreviousAppDir=no
@@ -20,7 +23,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#CandidateOutput}
-OutputBaseFilename=GuildIdleManager-1.0.0-stable-Setup
+OutputBaseFilename=GuildIdleManager-{#StableVersion}-stable-Setup
 SetupLogging=yes
 RestartApplications=no
 CloseApplications=yes
@@ -34,6 +37,9 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#MarkerFile}"; DestDir: "{app}"; DestName: ".gim-desktop-install.json"
+#ifdef WebView2Bootstrapper
+Source: "{#WebView2Bootstrapper}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
+#endif
 
 [Icons]
 Name: "{userdesktop}\Guild Idle Manager stable"; Filename: "{app}\GuildIdleManager.exe"; WorkingDir: "{app}"
@@ -41,10 +47,13 @@ Name: "{userprograms}\Guild Idle Manager stable"; Filename: "{app}\GuildIdleMana
 
 [Code]
 const
-  StableMarker = '{"product":"org.guildidlemanager.desktop","channel":"stable","version":"1.0.0"}';
+  StableMarker = '{"product":"org.guildidlemanager.desktop","channel":"stable","version":"{#StableVersion}"}';
   FileAttributeReparsePoint = $400;
   FileAttributeDirectory = $10;
   MissingAttributes = $FFFFFFFF;
+
+var
+  HandoffResult: String;
 
 function GetFileAttributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -145,8 +154,110 @@ begin
 end;
 
 function InitializeSetup: Boolean;
+var
+  ExpectedProfile, ResultName, SourceDirectory: String;
 begin
-  Result := not WizardSilent;
+  Result := False;
+  if WizardSilent then
+    Exit;
+  HandoffResult := GetEnv('GIM_SETUP_RESULT');
+  ExpectedProfile := GetEnv('GIM_SETUP_EXPECTED_LOCALAPPDATA');
+  if (HandoffResult <> '') or (ExpectedProfile <> '') then
+  begin
+    SourceDirectory := ExtractFileDir(ExpandConstant('{srcexe}'));
+    ResultName := ExtractFileName(HandoffResult);
+    if (ExpectedProfile = '') or
+       (CompareText(ExpectedProfile, ExpandConstant('{localappdata}')) <> 0) or
+       (CompareText(ExtractFileDir(HandoffResult), SourceDirectory) <> 0) or
+       (CompareText(ExpandFileName(HandoffResult), HandoffResult) <> 0) or
+       (Pos('.setup-result-', ResultName) <> 1) or
+       (ExtractFileExt(ResultName) <> '.txt') or
+       (GetFileAttributes(HandoffResult) <> MissingAttributes) then
+      Exit;
+  end;
+  Result := True;
+end;
+
+function WebView2Installed: Boolean;
+begin
+  Result := HasWebView2(HKLM32) or HasWebView2(HKLM64) or HasWebView2(HKCU);
+end;
+
+function ResolveWebView2: String;
+#ifdef WebView2Bootstrapper
+var
+  Bootstrapper: String;
+  ExitCode: Integer;
+#endif
+begin
+  Result := '';
+  if WebView2Installed then
+    Exit;
+  Result := 'O Microsoft Edge WebView2 Runtime é necessário. Instale-o pelo site oficial da Microsoft e tente novamente.';
+#ifdef WebView2Bootstrapper
+  if MsgBox('O WebView2 Runtime não está instalado. Deseja abrir o instalador oficial da Microsoft agora? Ele usará a internet para baixar o Runtime. O jogo só será instalado depois que o WebView2 estiver disponível.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then
+    Exit;
+  try
+    ExtractTemporaryFile('MicrosoftEdgeWebview2Setup.exe');
+    Bootstrapper := ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe');
+    if CompareText(GetSHA256OfFile(Bootstrapper), '73A3C800E8F46029116BEBD78E617A8036510FADB4D09F0285535B6B009EBCAC') <> 0 then
+    begin
+      Result := 'Não foi possível confirmar a integridade do instalador do WebView2. Nenhum instalador foi executado.';
+      Exit;
+    end;
+    if not Exec(Bootstrapper, '', ExpandConstant('{tmp}'), SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) then
+    begin
+      Result := 'Não foi possível abrir o instalador do WebView2. Instale o Runtime pelo site oficial da Microsoft e tente novamente.';
+      Exit;
+    end;
+    if WebView2Installed then
+      Result := '';
+  except
+    Result := 'Não foi possível preparar o instalador do WebView2. Instale o Runtime pelo site oficial da Microsoft e tente novamente.';
+  end;
+#endif
+end;
+
+function IsOlderManagedStable: Boolean;
+var
+  Marker: AnsiString;
+  Prefix, OldVersion: String;
+  OldMajor, OldMinor, OldPatch, NewMajor, NewMinor, NewPatch: Integer;
+  Parts: TArrayOfString;
+begin
+  Result := False;
+  if not SafeInstalledTree(ExpandConstant('{app}')) then
+    Exit;
+  if not FileExists(ExpandConstant('{app}\GuildIdleManager.exe')) or
+     not FileExists(ExpandConstant('{app}\unins000.exe')) then
+    Exit;
+  if not LoadStringFromFile(ExpandConstant('{app}\.gim-desktop-install.json'), Marker) then
+    Exit;
+  Prefix := '{"product":"org.guildidlemanager.desktop","channel":"stable","version":"';
+  if (Copy(Marker, 1, Length(Prefix)) <> Prefix) or
+     (Copy(Marker, Length(Marker) - 1, 2) <> '"}') then
+    Exit;
+  OldVersion := Copy(Marker, Length(Prefix) + 1, Length(Marker) - Length(Prefix) - 2);
+  Parts := StringSplit(OldVersion, ['.'], stAll);
+  if GetArrayLength(Parts) <> 3 then
+    Exit;
+  OldMajor := StrToIntDef(Parts[0], -1);
+  OldMinor := StrToIntDef(Parts[1], -1);
+  OldPatch := StrToIntDef(Parts[2], -1);
+  if (OldMajor < 0) or (OldMinor < 0) or (OldPatch < 0) or
+     (OldVersion <> IntToStr(OldMajor) + '.' + IntToStr(OldMinor) + '.' + IntToStr(OldPatch)) then
+    Exit;
+  Parts := StringSplit('{#StableVersion}', ['.'], stAll);
+  if GetArrayLength(Parts) <> 3 then
+    Exit;
+  NewMajor := StrToIntDef(Parts[0], -1);
+  NewMinor := StrToIntDef(Parts[1], -1);
+  NewPatch := StrToIntDef(Parts[2], -1);
+  if (NewMajor < 0) or (NewMinor < 0) or (NewPatch < 0) then
+    Exit;
+  Result := (OldMajor < NewMajor) or
+    ((OldMajor = NewMajor) and ((OldMinor < NewMinor) or
+    ((OldMinor = NewMinor) and (OldPatch < NewPatch))));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -154,10 +265,29 @@ begin
   Result := '';
   if not InstallPathAllowed then
     Result := 'O destino da instalação é inválido ou está redirecionado.'
-  else if DirExists(ExpandConstant('{app}')) then
-    Result := 'Já existe uma pasta de instalação stable. Desinstale a versão anterior antes de continuar.'
-  else if not (HasWebView2(HKLM32) or HasWebView2(HKLM64) or HasWebView2(HKCU)) then
-    Result := 'Instale manualmente o Microsoft Edge WebView2 Runtime e execute este Setup novamente.';
+  else if (GetFileAttributes(ExpandConstant('{app}')) <> MissingAttributes) and
+          not IsOlderManagedStable then
+    Result := 'O destino não é uma instalação stable compatível de versão anterior.'
+  else if (HandoffResult <> '') and not DirExists(ExpandConstant('{app}')) then
+    Result := 'A instalação stable a atualizar não foi encontrada.'
+  else
+    Result := ResolveWebView2;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Marker: AnsiString;
+begin
+  if (CurStep = ssDone) and (HandoffResult <> '') then
+  begin
+    if InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
+       LoadStringFromFile(ExpandConstant('{app}\.gim-desktop-install.json'), Marker) and
+       (Marker = StableMarker) and
+       (GetFileAttributes(HandoffResult) = MissingAttributes) then
+      if not SaveStringToFile(HandoffResult, 'SUCCESS|{#StableVersion}|' +
+        ExpandConstant('{app}') + '|' + ExpandConstant('{localappdata}'), False) then
+        Log('Não foi possível registrar o resultado da atualização.');
+  end;
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
