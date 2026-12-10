@@ -24,6 +24,36 @@ class StableRuntimeSwapTests(TestCase):
             self.assertFalse(transaction.backup.exists())
             self.assertEqual((root / "save-sentinel").read_text(), "save")
 
+    def test_cleanup_resumes_after_partial_deletion_but_rejects_unknown_files(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            transaction = StableRuntimeSwap(root)
+            transaction.active.mkdir()
+            transaction.next.mkdir()
+            (transaction.active / "old-a").write_text("old a")
+            (transaction.active / "old-b").write_text("old b")
+            (transaction.next / "new-only").write_text("new")
+            transaction.begin(fingerprint_tree(transaction.next))
+            transaction.commit()
+
+            def interrupted_delete(path):
+                (path / "old-a").unlink()
+                raise OSError("interrupted")
+
+            with patch("app.desktop.stable_runtime_swap.shutil.rmtree", side_effect=interrupted_delete):
+                with self.assertRaises(OSError):
+                    transaction.cleanup()
+            self.assertTrue(transaction.cleanup_manifest.is_file())
+            unknown = transaction.backup / "unknown"
+            unknown.write_text("do not remove")
+            with self.assertRaisesRegex(ValueError, "Backup divergente"):
+                StableRuntimeSwap(root).cleanup()
+            self.assertEqual(unknown.read_text(), "do not remove")
+            unknown.unlink()
+            StableRuntimeSwap(root).cleanup()
+            self.assertFalse(transaction.backup.exists())
+            self.assertEqual((transaction.active / "new-only").read_text(), "new")
+
     def test_commit_keeps_verified_backup_and_rejects_divergence(self):
         with TemporaryDirectory() as directory:
             transaction = StableRuntimeSwap(Path(directory))
@@ -89,6 +119,9 @@ class StableRuntimeSwapTests(TestCase):
                 transaction.committed_layout()
             transaction.rollback()
             self.assertTrue((transaction.active / "old").is_file())
+            self.assertFalse(transaction.committed.exists())
+            transaction.begin(fingerprint_tree(transaction.next))
+            self.assertTrue((transaction.active / "new").is_file())
 
     def test_divergent_active_tree_is_preserved(self):
         with TemporaryDirectory() as directory:

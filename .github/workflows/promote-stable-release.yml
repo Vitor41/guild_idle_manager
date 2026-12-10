@@ -82,6 +82,11 @@ jobs:
           $dev = Join-Path $env:RUNNER_TEMP 'gim-promoted-dev'
           gh release download $env:DEV_TAG -D $dev -p GuildIdleManager-DEV-Setup.exe -p gim-release.json -p gim-release.json.sig
           .\.venv-desktop\Scripts\python.exe scripts/verify_signed_release.py --setup "$dev/GuildIdleManager-DEV-Setup.exe" --manifest "$dev/gim-release.json" --signature "$dev/gim-release.json.sig" --channel DEV --version $env:VERSION --public-key-base64 $env:DEV_PUBLIC_KEY --minimum-supported-version 0.3.1
+      - name: Testar assinatura, isolamento e recuperacao antes de empacotar
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          .\.venv-desktop\Scripts\python.exe -B -m unittest tests.test_release_signing_tool tests.test_desktop_channel_paths tests.test_launcher_update_flow tests.test_desktop_launcher tests.test_stable_runtime_swap
       - name: Gerar Setup PRD com Inno e smokes do payload
         shell: pwsh
         env:

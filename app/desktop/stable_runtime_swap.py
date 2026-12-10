@@ -21,29 +21,41 @@ def _attributes(path: Path):
     return info
 
 
-def fingerprint_tree(root: Path) -> str | None:
+def _tree_entries(root: Path) -> list[tuple[str, ...]] | None:
     info = _attributes(root)
     if info is None:
         return None
     if not stat.S_ISDIR(info.st_mode):
         raise ValueError(f"Árvore inválida: {root}")
-    digest = hashlib.sha256()
+    entries = []
 
     def visit(directory: Path) -> None:
         for entry in sorted(directory.iterdir()):
             metadata = _attributes(entry)
             name = entry.relative_to(root).as_posix()
             if stat.S_ISDIR(metadata.st_mode):
-                digest.update(json.dumps(["directory", name]).encode() + b"\n")
+                entries.append(("directory", name))
                 visit(entry)
             elif stat.S_ISREG(metadata.st_mode):
                 with entry.open("rb") as stream:
-                    digest.update(json.dumps(["file", name, hashlib.file_digest(stream, "sha256").hexdigest()]).encode() + b"\n")
+                    entries.append(("file", name, hashlib.file_digest(stream, "sha256").hexdigest()))
             else:
                 raise ValueError(f"Entrada inválida: {entry}")
 
     visit(root)
+    return entries
+
+
+def _fingerprint(entries: list[tuple[str, ...]]) -> str:
+    digest = hashlib.sha256()
+    for entry in entries:
+        digest.update(json.dumps(entry).encode() + b"\n")
     return digest.hexdigest()
+
+
+def fingerprint_tree(root: Path) -> str | None:
+    entries = _tree_entries(root)
+    return None if entries is None else _fingerprint(entries)
 
 
 class StableRuntimeSwap:
@@ -60,6 +72,7 @@ class StableRuntimeSwap:
         self.backup = self.root / "runtime.backup"
         self.journal = self.root / "runtime-upgrade.json"
         self.committed = self.root / "runtime-upgrade.committed"
+        self.cleanup_manifest = self.root / "runtime-upgrade.cleanup.json"
 
     def _read(self) -> dict:
         info = _attributes(self.journal)
@@ -99,7 +112,7 @@ class StableRuntimeSwap:
         old = fingerprint_tree(self.active)
         if old is None or old == expected_new or fingerprint_tree(self.next) != expected_new:
             raise ValueError("Árvore preparada não corresponde à atualização.")
-        if _attributes(self.backup) is not None or _attributes(self.committed) is not None:
+        if any(_attributes(path) is not None for path in (self.backup, self.committed, self.cleanup_manifest)):
             raise ValueError("Backup anterior precisa ser recuperado.")
         self._publish(self.journal, json.dumps({"root": str(self.root), "old": old, "new": expected_new}))
         self.active.rename(self.backup)
@@ -109,6 +122,9 @@ class StableRuntimeSwap:
         data = self._read()
         if self._confirmed(data):
             raise ValueError("A atualização já foi confirmada.")
+        marker = _attributes(self.committed)
+        if (marker is not None and not stat.S_ISREG(marker.st_mode)) or _attributes(self.cleanup_manifest) is not None:
+            raise ValueError("Metadados inesperados de recuperação. Nenhum arquivo foi removido.")
         old, new = data["old"], data["new"]
         layout = tuple(fingerprint_tree(path) for path in (self.active, self.next, self.backup))
         if layout == (new, None, old):
@@ -119,6 +135,8 @@ class StableRuntimeSwap:
             layout = (old, new, None)
         if layout != (old, new, None):
             raise ValueError("Árvores divergentes. Atualização preservada para recuperação.")
+        if marker is not None:
+            self.committed.unlink()
         self.journal.unlink()
 
     def commit(self) -> None:
@@ -142,7 +160,29 @@ class StableRuntimeSwap:
         return self.active, self.backup if backup else None
 
     def cleanup(self) -> None:
-        """Remove only a verified backup after confirmation."""
-        _, backup = self.committed_layout()
-        if backup is not None:
-            shutil.rmtree(backup)
+        """Resume deletion only if every remaining entry matches the verified backup."""
+        data = self._read()
+        if not self._confirmed(data) or fingerprint_tree(self.active) != data["new"] or _attributes(self.next) is not None:
+            raise ValueError("Estado inválido após confirmação. Nenhum arquivo foi removido.")
+        remaining = _tree_entries(self.backup)
+        manifest = _attributes(self.cleanup_manifest)
+        if manifest is None:
+            if remaining is None:
+                return
+            if _fingerprint(remaining) != data["old"]:
+                raise ValueError("Backup divergente. Nenhum arquivo foi removido.")
+            self._publish(self.cleanup_manifest, json.dumps(remaining))
+        else:
+            if not stat.S_ISREG(manifest.st_mode):
+                raise ValueError("Registro de limpeza inválido.")
+            entries = json.loads(self.cleanup_manifest.read_text(encoding="utf-8"))
+            if not isinstance(entries, list) or any(
+                not isinstance(entry, list) or any(not isinstance(field, str) for field in entry)
+                for entry in entries
+            ):
+                raise ValueError("Registro de limpeza inválido.")
+            previous = [tuple(entry) for entry in entries]
+            if _fingerprint(previous) != data["old"] or not set(remaining or ()).issubset(previous):
+                raise ValueError("Backup divergente. Nenhum arquivo foi removido.")
+        if remaining is not None:
+            shutil.rmtree(self.backup)
