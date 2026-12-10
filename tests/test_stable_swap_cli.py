@@ -10,6 +10,69 @@ from app.desktop.stable_swap_cli import apply
 
 
 class StableSwapCliTests(TestCase):
+    def test_interrupted_after_commit_finishes_cleanup_on_next_upgrade(self):
+        class Interrupted(BaseException):
+            pass
+
+        with TemporaryDirectory() as directory:
+            local = Path(directory)
+            root = local / "Programs" / "GuildIdleManagerStable"
+            active = root / "runtime"
+            active.mkdir(parents=True)
+            (active / "old").write_text("old")
+            marker = root / ".gim-desktop-install.json"
+            marker.write_text('{"product":"org.guildidlemanager.desktop","channel":"stable","version":"1.0.0"}')
+            source = local / "payload"
+            source.mkdir()
+            (source / "new").write_text("new")
+            env = {"LOCALAPPDATA": str(local), "GIM_SETUP_RESULT": "", "GIM_SETUP_EXPECTED_LOCALAPPDATA": ""}
+            with patch.dict(os.environ, env):
+                with patch.object(StableRuntimeSwap, "cleanup", side_effect=Interrupted):
+                    with self.assertRaises(Interrupted):
+                        apply("1.0.1", fingerprint_tree(source), source)
+                self.assertTrue((root / "runtime.backup" / "old").is_file())
+                self.assertEqual(json.loads(marker.read_text())["version"], "1.0.1")
+                (source / "new").write_text("next")
+                apply("1.0.2", fingerprint_tree(source), source)
+                self.assertFalse((root / "runtime.backup").exists())
+                self.assertEqual(json.loads(marker.read_text())["version"], "1.0.2")
+                self.assertEqual((active / "new").read_text(), "next")
+
+    def test_interrupted_marker_publication_recovers_on_retry(self):
+        from app.desktop import stable_swap_cli
+
+        class Interrupted(BaseException):
+            pass
+
+        with TemporaryDirectory() as directory:
+            local = Path(directory)
+            root = local / "Programs" / "GuildIdleManagerStable"
+            active = root / "runtime"
+            active.mkdir(parents=True)
+            (active / "old").write_text("old")
+            marker = root / ".gim-desktop-install.json"
+            marker.write_text('{"product":"org.guildidlemanager.desktop","channel":"stable","version":"1.0.0"}')
+            source = local / "payload"
+            source.mkdir()
+            (source / "new").write_text("new")
+            original = stable_swap_cli._replace_marker
+
+            def interrupt(transaction, destination, content):
+                original(transaction, destination, content)
+                raise Interrupted()
+
+            env = {"LOCALAPPDATA": str(local), "GIM_SETUP_RESULT": "", "GIM_SETUP_EXPECTED_LOCALAPPDATA": ""}
+            with patch.dict(os.environ, env):
+                with patch.object(stable_swap_cli, "_replace_marker", interrupt):
+                    with self.assertRaises(Interrupted):
+                        apply("1.0.1", fingerprint_tree(source), source)
+                self.assertEqual(json.loads(marker.read_text())["version"], "1.0.1")
+                self.assertTrue((root / "runtime.backup" / "old").is_file())
+                apply("1.0.1", fingerprint_tree(source), source)
+                self.assertEqual(json.loads(marker.read_text())["version"], "1.0.1")
+                self.assertFalse((root / "runtime.backup").exists())
+                self.assertTrue((active / "new").is_file())
+
     def test_receipt_failure_then_two_successive_upgrades(self):
         with TemporaryDirectory() as directory:
             local = Path(directory)
