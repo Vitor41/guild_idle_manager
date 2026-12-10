@@ -188,7 +188,9 @@ try {
         $archive = Join-Path $PSScriptRoot "GuildIdleManager-$Channel.zip"
         $extractedBundle = Join-Path $env:TEMP "GuildIdleManager-$Channel-$token"
         Assert-NoReparsePoint $extractedBundle
-        Expand-Archive -LiteralPath $archive -DestinationPath $extractedBundle
+        # Use the Windows PowerShell runtime API even if PSModulePath includes PowerShell 7 modules.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $extractedBundle)
         $source = Join-Path $extractedBundle 'GuildIdleManager'
     }
     if (-not (Test-Path -LiteralPath (Join-Path $source 'GuildIdleManager.exe') -PathType Leaf)) {
