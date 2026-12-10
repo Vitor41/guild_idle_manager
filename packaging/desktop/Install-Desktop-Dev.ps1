@@ -28,7 +28,13 @@ if ($Uninstall -and $Channel -eq 'stable') {
         throw 'Pasta de instalacao contem redirecionamentos.'
     }
     Set-Location -LiteralPath $env:LOCALAPPDATA
-    Remove-Item -LiteralPath $target -Recurse -Force
+    $running = Get-Process GuildIdleManager -ErrorAction SilentlyContinue | Where-Object {
+        -not $_.Path -or $_.Path -eq (Join-Path $target 'GuildIdleManager.exe')
+    }
+    if ($running) { throw 'Feche o Guild Idle Manager stable antes de desinstalar.' }
+    $retired = Join-Path (Split-Path -Parent $target) ('GuildIdleManagerStable.remove-' + [Guid]::NewGuid().ToString('N'))
+    Move-Item -LiteralPath $target -Destination $retired
+    Remove-Item -LiteralPath $retired -Recurse -Force
     $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Guild Idle Manager stable.lnk'
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut }
     Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
@@ -121,6 +127,10 @@ $newTargetCreated = $false
 $newUninstallKey = $false
 $newShortcutCreated = $false
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\GuildIdleManagerStable'
+$previousRegistration = @{}
+$savedShortcut = $null
+$verificationOnly = $setupResultFile -and $env:GIM_SETUP_NO_SHORTCUT -eq '1'
+$registrationNames = @('DisplayName', 'DisplayVersion', 'InstallLocation', 'UninstallString')
 function Copy-DirectoryContents([string]$SourceDirectory, [string]$DestinationDirectory) {
     Get-ChildItem -LiteralPath $SourceDirectory -Force | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination $DestinationDirectory -Recurse -Force
@@ -253,6 +263,10 @@ try {
     if (-not $NoShortcut -and $env:GIM_SETUP_NO_SHORTCUT -ne '1') {
         $shortcutPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Guild Idle Manager $Channel.lnk"
         $newShortcutCreated = -not (Test-Path -LiteralPath $shortcutPath)
+        if ($Channel -eq 'stable' -and -not $newShortcutCreated) {
+            Assert-NoReparsePoint $shortcutPath
+            $savedShortcut = [IO.File]::ReadAllBytes($shortcutPath)
+        }
         $shell = New-Object -ComObject WScript.Shell
         $shortcut = $shell.CreateShortcut($shortcutPath)
         $shortcut.TargetPath = Join-Path $target 'GuildIdleManager.exe'
@@ -266,8 +280,19 @@ try {
     if ($Channel -eq 'stable') {
         $uninstaller = Join-Path $target 'Uninstall-GuildIdleManager.ps1'
         Copy-Item -LiteralPath $PSCommandPath -Destination $uninstaller -Force
+    }
+    if ($Channel -eq 'stable' -and -not $verificationOnly) {
         $key = $uninstallKey
         $newUninstallKey = -not (Test-Path -LiteralPath $key)
+        if (-not $newUninstallKey) {
+            $registered = Get-Item -LiteralPath $key
+            foreach ($name in $registrationNames) {
+                if ($registered.GetValueNames() -contains $name) {
+                    $previousRegistration[$name] = @($registered.GetValue($name), $registered.GetValueKind($name))
+                }
+            }
+        }
+        $registrationStarted = $true
         New-Item -Path $key -Force | Out-Null
         Set-ItemProperty -LiteralPath $key -Name DisplayName -Value 'Guild Idle Manager'
         Set-ItemProperty -LiteralPath $key -Name DisplayVersion -Value $appVersion
@@ -298,9 +323,22 @@ try {
     if (-not $installCommitted -and $Channel -eq 'stable') {
         if ($newUninstallKey -and (Test-Path -LiteralPath $uninstallKey)) {
             Remove-Item -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
+        } elseif ($registrationStarted) {
+            $registered = Get-Item -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
+            if ($registered) {
+                foreach ($name in $registrationNames) {
+                    if ($previousRegistration.ContainsKey($name)) {
+                        $registered.SetValue($name, $previousRegistration[$name][0], $previousRegistration[$name][1])
+                    } else {
+                        $registered.DeleteValue($name, $false)
+                    }
+                }
+            }
         }
         if ($newShortcutCreated -and (Test-Path -LiteralPath $shortcutPath)) {
             Remove-Item -LiteralPath $shortcutPath -ErrorAction SilentlyContinue
+        } elseif ($null -ne $savedShortcut) {
+            [IO.File]::WriteAllBytes($shortcutPath, $savedShortcut)
         }
     }
     if (-not $installCommitted -and $newTargetCreated) {

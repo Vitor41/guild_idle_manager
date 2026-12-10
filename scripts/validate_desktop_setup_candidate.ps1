@@ -8,7 +8,9 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$EvidenceDirectory,
     [Parameter(Mandatory = $true)]
-    [string]$PythonPath
+    [string]$PythonPath,
+    [ValidateSet('DEV', 'stable')]
+    [string]$Channel = 'DEV'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +27,7 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "Python ausent
 
 New-Item -ItemType Directory -Path $profile,$evidence -Force | Out-Null
 $localAppData = Join-Path $profile 'LocalAppData'
+$dataFolder = if ($Channel -eq 'stable') { 'GuildIdleManagerStable' } else { 'GuildIdleManager' }
 $appData = Join-Path $profile 'Roaming'
 $tempRoot = Join-Path $profile 'Temp'
 New-Item -ItemType Directory -Path $localAppData,$appData,$tempRoot -Force | Out-Null
@@ -67,7 +70,7 @@ try {
     [Environment]::SetEnvironmentVariable('GIM_SMOKE_TEMP_DIR', $tempRoot, 'Process')
     [Environment]::SetEnvironmentVariable('APP_MODE', 'desktop', 'Process')
 
-    $saveRoot = Join-Path $localAppData 'GuildIdleManager\saves'
+    $saveRoot = Join-Path (Join-Path $localAppData $dataFolder) 'saves'
     New-Item -ItemType Directory -Path $saveRoot -Force | Out-Null
     [Environment]::SetEnvironmentVariable('GIM_SETUP_FIXTURE_SAVE_ROOT', $saveRoot, 'Process')
     $fixtureCode = 'import os; from app.services.campaign_service import CampaignService; campaign = CampaignService(os.environ["GIM_SETUP_FIXTURE_SAVE_ROOT"]).create_campaign("Build only Setup fixture", "Temporary guild"); print(campaign.database_path)'
@@ -98,7 +101,7 @@ try {
         throw "Setup.exe falhou (exit=$($installer.ExitCode)): $detail"
     }
 
-    $expectedInstall = [System.IO.Path]::GetFullPath((Join-Path $localAppData 'Programs\GuildIdleManager'))
+    $expectedInstall = [System.IO.Path]::GetFullPath((Join-Path (Join-Path $localAppData 'Programs') $dataFolder))
     $setupResult = (Get-Content -LiteralPath $setupResultPath -Raw).Trim() -split '\|'
     if ($setupResult.Count -ne 4 -or $setupResult[0] -ne 'SUCCESS' -or $setupResult[1] -ne $ExpectedVersion -or
         -not [System.IO.Path]::GetFullPath($setupResult[2]).Equals($expectedInstall, [StringComparison]::OrdinalIgnoreCase) -or
