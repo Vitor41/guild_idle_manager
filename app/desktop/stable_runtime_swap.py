@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import tempfile
+import shutil
 from pathlib import Path
 
 
@@ -139,3 +140,9 @@ class StableRuntimeSwap:
         if active != data["new"] or prepared is not None or backup not in (None, data["old"]):
             raise ValueError("Árvores divergentes após confirmação. Nenhum arquivo foi removido.")
         return self.active, self.backup if backup else None
+
+    def cleanup(self) -> None:
+        """Remove only a verified backup after confirmation."""
+        _, backup = self.committed_layout()
+        if backup is not None:
+            shutil.rmtree(backup)

@@ -7,6 +7,23 @@ from app.desktop.stable_runtime_swap import StableRuntimeSwap, fingerprint_tree
 
 
 class StableRuntimeSwapTests(TestCase):
+    def test_cleanup_preserves_active_and_external_sentinels(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            transaction = StableRuntimeSwap(root)
+            transaction.active.mkdir()
+            transaction.next.mkdir()
+            (transaction.active / "old-only").write_text("old")
+            (transaction.next / "new-only").write_text("new")
+            (root / "save-sentinel").write_text("save")
+            transaction.begin(fingerprint_tree(transaction.next))
+            transaction.commit()
+            transaction.cleanup()
+            transaction.cleanup()
+            self.assertTrue((transaction.active / "new-only").exists())
+            self.assertFalse(transaction.backup.exists())
+            self.assertEqual((root / "save-sentinel").read_text(), "save")
+
     def test_commit_keeps_verified_backup_and_rejects_divergence(self):
         with TemporaryDirectory() as directory:
             transaction = StableRuntimeSwap(Path(directory))
