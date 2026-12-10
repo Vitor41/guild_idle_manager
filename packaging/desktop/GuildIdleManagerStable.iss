@@ -25,6 +25,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#CandidateOutput}
 OutputBaseFilename=GuildIdleManager-{#StableVersion}-stable-Setup
 SetupLogging=yes
+Uninstallable=IsFreshInstall
+CreateUninstallRegKey=IsFreshInstall
 RestartApplications=no
 CloseApplications=yes
 CloseApplicationsFilter=GuildIdleManager.exe
@@ -35,15 +37,18 @@ SolidCompression=yes
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#MarkerFile}"; DestDir: "{app}"; DestName: ".gim-desktop-install.json"
+Source: "{#PayloadDir}\*"; DestDir: "{code:RuntimeDestination}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#MarkerFile}"; DestDir: "{app}"; DestName: ".gim-desktop-install.json"; Check: IsFreshInstall
+#ifdef StableSwapExecutor
+Source: "{#StableSwapExecutor}"; DestName: "GimStableSwap.exe"; Flags: dontcopy
+#endif
 #ifdef WebView2Bootstrapper
 Source: "{#WebView2Bootstrapper}"; DestName: "MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 #endif
 
 [Icons]
-Name: "{userdesktop}\Guild Idle Manager stable"; Filename: "{app}\runtime\GuildIdleManager.exe"; WorkingDir: "{app}\runtime"
-Name: "{userprograms}\Guild Idle Manager stable"; Filename: "{app}\runtime\GuildIdleManager.exe"; WorkingDir: "{app}\runtime"
+Name: "{userdesktop}\Guild Idle Manager stable"; Filename: "{app}\runtime\GuildIdleManager.exe"; WorkingDir: "{app}\runtime"; Check: IsFreshInstall
+Name: "{userprograms}\Guild Idle Manager stable"; Filename: "{app}\runtime\GuildIdleManager.exe"; WorkingDir: "{app}\runtime"; Check: IsFreshInstall
 
 [Code]
 const
@@ -57,6 +62,21 @@ var
   PreviousTree: String;
   UpgradeCommitted: Boolean;
   ReceiptFailed: Boolean;
+  IsUpgrade: Boolean;
+  SwapFailed: Boolean;
+
+function IsFreshInstall: Boolean;
+begin
+  Result := not IsUpgrade;
+end;
+
+function RuntimeDestination(Param: String): String;
+begin
+  if IsUpgrade then
+    Result := ExpandConstant('{tmp}\stable-payload')
+  else
+    Result := ExpandConstant('{app}\runtime');
+end;
 
 function GetFileAttributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
@@ -163,6 +183,7 @@ begin
   Result := False;
   if WizardSilent then
     Exit;
+  IsUpgrade := GetFileAttributes(ExpandConstant('{localappdata}\Programs\GuildIdleManagerStable')) <> MissingAttributes;
   HandoffResult := GetEnv('GIM_SETUP_RESULT');
   ExpectedProfile := GetEnv('GIM_SETUP_EXPECTED_LOCALAPPDATA');
   if (HandoffResult <> '') or (ExpectedProfile <> '') then
@@ -283,6 +304,16 @@ begin
   if (HandoffResult <> '') or (GetFileAttributes(AppPath) <> MissingAttributes) or
      (GetFileAttributes(AppPath + '.upgrade-backup') <> MissingAttributes) then
   begin
+#if defined(StableSwapExecutor) && defined(StableSwapFingerprint)
+    if InstallPathAllowed and IsOlderManagedStable and
+       (GetFileAttributes(AppPath + '.upgrade-backup') = MissingAttributes) then
+    begin
+      Result := ResolveWebView2;
+      if (Result = '') and (not InstallPathAllowed or not IsOlderManagedStable) then
+        Result := 'A instalação mudou durante a verificação de requisitos.';
+      Exit;
+    end;
+#endif
     Result := 'A atualização transacional da instalação stable ainda não está disponível neste candidato.';
     Exit;
   end;
@@ -326,7 +357,28 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Marker: AnsiString;
+#if defined(StableSwapExecutor) && defined(StableSwapFingerprint)
+  ExitCode: Integer;
+#endif
 begin
+#if defined(StableSwapExecutor) && defined(StableSwapFingerprint)
+  if IsUpgrade then
+  begin
+    if CurStep = ssPostInstall then
+    begin
+      ExtractTemporaryFile('GimStableSwap.exe');
+      if not Exec(ExpandConstant('{tmp}\GimStableSwap.exe'),
+        '--version {#StableVersion} --fingerprint {#StableSwapFingerprint} --payload "' +
+        RuntimeDestination('') + '"', ExpandConstant('{tmp}'), SW_HIDE,
+        ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+      begin
+        SwapFailed := True;
+        Log('A troca do runtime stable não foi confirmada.');
+      end;
+    end;
+    Exit;
+  end;
+#endif
   if CurStep = ssDone then
   begin
     UpgradeCommitted := InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) and
@@ -344,6 +396,13 @@ begin
       end;
     end;
   end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  Result := 0;
+  if SwapFailed then
+    Result := 1;
 end;
 
 procedure DeinitializeSetup;

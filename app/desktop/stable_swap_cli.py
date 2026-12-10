@@ -66,11 +66,12 @@ def _apply_locked(transaction, marker, version, expected, source, local):
     marker_pending = transaction.root / "runtime-marker.next"
     try:
         identity["version"] = version
-        transaction._publish(marker_pending, json.dumps(identity))
+        transaction._publish(marker_pending, json.dumps(identity, separators=(",", ":")))
         marker_pending.replace(marker)
         transaction.commit()
         if result is not None:
             transaction._publish(result, f"SUCCESS|{version}|{transaction.root}|{local}")
+        transaction.cleanup()
     except Exception:
         if _attributes(transaction.committed) is None:
             transaction.rollback()
