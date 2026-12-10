@@ -115,6 +115,8 @@ jobs:
           ./scripts/build_desktop_dev.ps1 -Channel stable -GitHubPublicKeyBase64 $env:PRD_PUBLIC_KEY -OutputRoot $out -PayloadOnly
           $python = Join-Path $PWD '.venv-desktop/Scripts/python.exe'
           $payload = Join-Path $out 'GuildIdleManager-stable/GuildIdleManager'
+          $inventory = Join-Path $out 'runtime-inventory.json'
+          & $python -c 'import sys,json; from pathlib import Path; from app.desktop.stable_runtime_swap import _tree_entries; Path(sys.argv[2]).write_text(json.dumps(_tree_entries(Path(sys.argv[1]))), encoding="utf-8")' $payload $inventory
           $fingerprint = & $python -c 'import sys; from pathlib import Path; from app.desktop.stable_runtime_swap import fingerprint_tree; print(fingerprint_tree(Path(sys.argv[1])))' $payload
           if ($fingerprint -cnotmatch '^[a-f0-9]{64}$') { throw 'Fingerprint invalido do payload PRD.' }
           $helperRoot = Join-Path $out 'maintenance'
@@ -124,7 +126,7 @@ jobs:
           $marker = Join-Path $out 'stable-marker.json'
           [IO.File]::WriteAllText($marker, ('{"product":"org.guildidlemanager.desktop","channel":"stable","version":"' + $env:VERSION + '"}'))
           $releaseDir = Join-Path $PWD 'dist/prd-release'
-          & $iscc "/DPayloadDir=$payload" "/DMarkerFile=$marker" "/DStableVersion=$env:VERSION" "/DCandidateOutput=$releaseDir" "/DStableSwapExecutor=$executor" "/DStableSwapFingerprint=$fingerprint" packaging/desktop/GuildIdleManagerStable.iss
+          & $iscc "/DPayloadDir=$payload" "/DMarkerFile=$marker" "/DStableVersion=$env:VERSION" "/DCandidateOutput=$releaseDir" "/DStableSwapExecutor=$executor" "/DStableSwapFingerprint=$fingerprint" "/DStableRuntimeInventory=$inventory" packaging/desktop/GuildIdleManagerStable.iss
           Move-Item -LiteralPath "$releaseDir/GuildIdleManager-$env:VERSION-stable-Setup.exe" -Destination "$releaseDir/GuildIdleManager-stable-Setup.exe"
       - name: Assinar e verificar manifesto PRD
         id: sign

@@ -241,6 +241,11 @@ function Get-HandoffSha256([IO.Stream]$stream) {
     try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
     finally { $sha.Dispose() }
 }
+function Get-HandoffFileSha256([string]$path) {
+    $stream = [IO.File]::OpenRead($path)
+    try { return (Get-HandoffSha256 $stream) }
+    finally { $stream.Dispose() }
+}
 try {
     New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($handoffLockPath)) -Force | Out-Null
     try {
@@ -277,7 +282,7 @@ try {
     Write-HandoffLog 'INFO' "Application PID $parentPid exited; starting verified Setup visibly as the current user"
     if ($dataFolder -eq 'GuildIdleManagerStable') {
         $previousExe = Join-Path $runtimeDirectory 'GuildIdleManager.exe'
-        $previousExeHash = (Get-FileHash -LiteralPath $previousExe -Algorithm SHA256).Hash
+        $previousExeHash = Get-HandoffFileSha256 $previousExe
     }
     if (Test-Path -LiteralPath $setupResult) {
         Remove-Item -LiteralPath $setupResult -Force
@@ -399,7 +404,7 @@ try {
             $oldIdentity = Get-Content -LiteralPath $oldMarker -Raw | ConvertFrom-Json
             if ($oldIdentity.product -ceq 'org.guildidlemanager.desktop' -and
                 $oldIdentity.channel -ceq 'stable' -and $oldIdentity.version -ceq '__PREVIOUS_VERSION__' -and
-                $previousExeHash -and (Get-FileHash -LiteralPath $oldExe -Algorithm SHA256).Hash -ceq $previousExeHash) {
+                $previousExeHash -and (Get-HandoffFileSha256 $oldExe) -ceq $previousExeHash) {
                 Start-Process -FilePath $oldExe -ArgumentList '--play' -WorkingDirectory $runtimeDirectory -WindowStyle Normal | Out-Null
             }
         } catch {
@@ -436,7 +441,15 @@ try {
     ready_file = staging / ".handoff-ready"
     ready_file.unlink(missing_ok=True)
     helper = helper.replace("__READY__", base64.b64encode(str(ready_file).encode("utf-8")).decode("ascii"))
-    encoded = base64.b64encode(helper.encode("utf-16le")).decode("ascii")
+    helper_env = {**os.environ}
+    helper_env["GIM_UPDATE_HANDOFF_SCRIPT_B64"] = base64.b64encode(helper.encode("utf-8")).decode("ascii")
+    # The full EncodedCommand can exceed CreateProcessW's command-line limit.
+    bootstrap = (
+        "$body = $env:GIM_UPDATE_HANDOFF_SCRIPT_B64; "
+        "Remove-Item Env:GIM_UPDATE_HANDOFF_SCRIPT_B64; "
+        "& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($body))))"
+    )
+    encoded = base64.b64encode(bootstrap.encode("utf-16le")).decode("ascii")
     windows = Path(os.environ.get("WINDIR", r"C:\Windows"))
     powershell = windows / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
     _append_update_handoff_log(log_file, "INFO", f"Launcher received verified Setup handoff; pid={parent_pid}; setup={installer}")
@@ -447,8 +460,9 @@ try {
     try:
         with log_file.open("a", encoding="utf-8") as helper_output:
             process = subprocess.Popen(
-                [str(powershell), "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+                [str(powershell), "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
                 cwd=str(staging),
+                env=helper_env,
                 close_fds=True,
                 stdout=helper_output,
                 stderr=subprocess.STDOUT,

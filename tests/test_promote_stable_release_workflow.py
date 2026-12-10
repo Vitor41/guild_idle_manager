@@ -36,6 +36,7 @@ class PromoteStableReleaseWorkflowTests(unittest.TestCase):
             '"/DPayloadDir=$payload"',
             '"/DStableSwapExecutor=$executor"',
             '"/DStableSwapFingerprint=$fingerprint"',
+            '"/DStableRuntimeInventory=$inventory"',
         )
         for snippet in required:
             with self.subTest(snippet=snippet):

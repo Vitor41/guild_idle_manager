@@ -108,7 +108,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             isolated_local_app_data.mkdir()
 
             def start_helper(command, **_kwargs):
-                helper_text = base64.b64decode(command[-1]).decode("utf-16le")
+                helper_text = base64.b64decode(_kwargs["env"]["GIM_UPDATE_HANDOFF_SCRIPT_B64"]).decode("utf-8")
                 ready_match = re.search(r"\$readyFile = \[Text\.Encoding\]::UTF8\.GetString\(\[Convert\]::FromBase64String\('([^']+)'\)\)", helper_text)
                 self.assertIsNotNone(ready_match, helper_text)
                 ready_path = Path(base64.b64decode(ready_match.group(1)).decode("utf-8"))
@@ -129,7 +129,11 @@ class DesktopLauncherUnitTests(unittest.TestCase):
                 launcher._verified_update_handoff(installer, 1234, "0.6.2", hashlib.sha256(installer.read_bytes()).hexdigest())
 
             command = popen.call_args.args[0]
-            helper = base64.b64decode(command[-1]).decode("utf-16le")
+            bootstrap = base64.b64decode(command[-1]).decode("utf-16le")
+            self.assertIn("Remove-Item Env:GIM_UPDATE_HANDOFF_SCRIPT_B64", bootstrap)
+            self.assertNotIn("-ExecutionPolicy", command)
+            self.assertLess(len(command[-1]), 2048)
+            helper = base64.b64decode(popen.call_args.kwargs["env"]["GIM_UPDATE_HANDOFF_SCRIPT_B64"]).decode("utf-8")
             self.assertIn("Write-HandoffLog", helper)
             self.assertIn("FromBase64String", helper)
             self.assertIn("$dataFolder = 'GuildIdleManager'", helper)
@@ -138,6 +142,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             self.assertIn("[string]::Equals($fields[3], $expectedLocalAppData", helper)
             self.assertIn("$installedIdentity.product -cne 'org.guildidlemanager.desktop'", helper)
             self.assertIn("$oldIdentity.channel -ceq 'stable'", helper)
+            self.assertNotIn("Get-FileHash", helper)
             self.assertIn("$handoffLockPath = Join-Path (Join-Path $expectedLocalAppData $dataFolder) 'locks\\update-handoff.lock'", helper)
             self.assertIn("$updateMutex.WaitOne()", helper)
             self.assertIn("$mutexAcquired = $true", helper)
