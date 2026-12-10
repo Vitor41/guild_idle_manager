@@ -209,6 +209,7 @@ $readyFile = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__READ
 $setupResult = Join-Path $staging ('.setup-result-' + [Guid]::NewGuid().ToString('N') + '.txt')
 $parentPid = __PID__
 $setupStarted = $false
+$setupIntegrityRejected = $false
 $previousExeHash = $null
 $setupExitCode = $null
 $handoffLock = $null
@@ -235,11 +236,10 @@ function Write-SetupOutputToHandoffLog([string]$path, [string]$streamName) {
         }
     }
 }
-function Get-HandoffSha256([string]$path) {
-    $stream = [IO.File]::OpenRead($path)
+function Get-HandoffSha256([IO.Stream]$stream) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
-    finally { $sha.Dispose(); $stream.Dispose() }
+    finally { $sha.Dispose() }
 }
 try {
     New-Item -ItemType Directory -Path ([IO.Path]::GetDirectoryName($handoffLockPath)) -Force | Out-Null
@@ -271,7 +271,7 @@ try {
     $parent = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
     if ($parent -and -not $parent.WaitForExit(30000)) {
         Write-HandoffLog 'ERROR' "Application PID $parentPid did not exit after 30 seconds; setup preserved"
-        Show-HandoffMessage "O Guild Idle Manager ainda não encerrou completamente. O Setup foi preservado em:`n$setup`n`nFeche o processo GuildIdleManager pelo Gerenciador de Tarefas e execute o Setup manualmente. Registro: $logFile" 'Warning'
+        Show-HandoffMessage "O Guild Idle Manager ainda não encerrou completamente. Feche o jogo e tente atualizar novamente pelo launcher.`nRegistro: $logFile" 'Warning'
         return
     }
     Write-HandoffLog 'INFO' "Application PID $parentPid exited; starting verified Setup visibly as the current user"
@@ -284,13 +284,19 @@ try {
     }
     $env:GIM_SETUP_RESULT = $setupResult
     $env:GIM_SETUP_EXPECTED_LOCALAPPDATA = $expectedLocalAppData
+    $setupStream = $null
     try {
-        if ((Get-HandoffSha256 $setup) -ine '__EXPECTED_SHA256__') {
+        $setupIntegrityRejected = $true
+        # Keep Windows from allowing writes or file replacement between hash and launch.
+        $setupStream = [IO.File]::Open($setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        if ((Get-HandoffSha256 $setupStream) -ine '__EXPECTED_SHA256__') {
             throw 'O SHA256 do Setup diverge do manifesto verificado.'
         }
+        $setupIntegrityRejected = $false
         $process = Start-Process -FilePath $setup -WorkingDirectory $staging -PassThru -Wait -WindowStyle Normal `
             -RedirectStandardOutput $setupStdout -RedirectStandardError $setupStderr
     } finally {
+        if ($null -ne $setupStream) { $setupStream.Dispose() }
         Remove-Item Env:GIM_SETUP_RESULT -ErrorAction SilentlyContinue
         Remove-Item Env:GIM_SETUP_EXPECTED_LOCALAPPDATA -ErrorAction SilentlyContinue
     }
@@ -359,14 +365,18 @@ try {
         Start-Process -FilePath $installedExe -ArgumentList '--play' -WorkingDirectory $runtimeDirectory -WindowStyle Normal | Out-Null
     }
     if ($setupExitCode -ne 0) {
-        Show-HandoffMessage "O Setup terminou com o código $setupExitCode. O arquivo foi preservado para uma nova tentativa em:`n$setup`n`nRegistro: $logFile" 'Warning'
+        Show-HandoffMessage "O Setup terminou com o código $setupExitCode. Tente atualizar novamente pelo launcher.`nRegistro: $logFile" 'Warning'
     }
 } catch {
     if ($setupStarted) { $setupExitCode = 1 }
     Write-SetupOutputToHandoffLog $setupStdout 'STDOUT'
     Write-SetupOutputToHandoffLog $setupStderr 'STDERR'
     Write-HandoffLog 'ERROR' "Handoff failed: $($_.Exception.ToString()); setup preserved at $setup"
-    Show-HandoffMessage "Não foi possível abrir o Setup validado. O arquivo foi preservado para uma tentativa manual em:`n$setup`n`nMotivo: $($_.Exception.Message)`n`nRegistro: $logFile" 'Error'
+    if ($setupIntegrityRejected) {
+        Show-HandoffMessage "Não foi possível confirmar a integridade do instalador. Ele não foi executado. Abra o launcher e faça um novo download verificado.`nRegistro: $logFile" 'Error'
+    } else {
+        Show-HandoffMessage "Não foi possível concluir a atualização. Tente novamente pelo launcher.`nMotivo: $($_.Exception.Message)`nRegistro: $logFile" 'Error'
+    }
 } finally {
     if ($updateMutex -ne $null) {
         if ($mutexAcquired) { try { $updateMutex.ReleaseMutex() } catch { } }

@@ -205,7 +205,7 @@ class DesktopLauncherUnitTests(unittest.TestCase):
                 "        $message, 'Guild Idle Manager', 'OK', $icon\n"
                 "    ) | Out-Null\n"
                 "}",
-                "function Show-HandoffMessage([string]$message, [string]$icon) {}",
+                "function Show-HandoffMessage([string]$message, [string]$icon) { Write-HandoffLog 'UI' $message }",
             )
             setup_start = (
                 "$process = Start-Process -FilePath $setup -WorkingDirectory $staging -PassThru -Wait -WindowStyle Normal `\n"
@@ -214,7 +214,14 @@ class DesktopLauncherUnitTests(unittest.TestCase):
             self.assertIn(setup_start, simulated)
             simulated = simulated.replace(
                 setup_start,
-                "throw [System.InvalidOperationException]::new('Simulated SmartScreen blocked Setup')",
+                "try {\n"
+                "    $attempt = [IO.File]::Open($setup, [IO.FileMode]::Open, "
+                "[IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)\n"
+                "    $attempt.Dispose()\n"
+                "    throw 'Setup bytes were writable at launch'\n"
+                "} catch [IO.IOException] {\n"
+                "    throw [System.InvalidOperationException]::new('Simulated SmartScreen blocked Setup')\n"
+                "}",
             )
             simulated_file = Path(windows_dir) / "simulated-handoff.ps1"
             simulated_file.write_text(simulated, encoding="utf-8")
@@ -239,7 +246,10 @@ class DesktopLauncherUnitTests(unittest.TestCase):
                 )
                 self.assertEqual(rejected.returncode, 0, rejected.stderr)
                 log = (test_logs / "update-handoff.log").read_text(encoding="utf-8")
-                self.assertIn("SHA256 do Setup diverge", log.split("Simulated SmartScreen blocked Setup")[-1])
+                rejected_log = log[len(handoff_log):]
+                self.assertIn("SHA256 do Setup diverge", rejected_log)
+                self.assertIn("novo download verificado", rejected_log)
+                self.assertNotIn("tentativa manual", rejected_log)
                 self.assertEqual(log.count("Simulated SmartScreen blocked Setup"), handoff_log.count("Simulated SmartScreen blocked Setup"))
             finally:
                 installer.write_bytes(original)
