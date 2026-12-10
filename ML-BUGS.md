@@ -230,6 +230,8 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 
 **ML-064 — candidato Inno atual:** a CR fechou o P2 do código no `a1be71dce3e8ace5b1542b28870a124757878c5d`. O Setup local tem 64.991.096 bytes e SHA256 `6546F7CFEDF406C950FA9C13355B4796F9F21639BEEFB5901887228CF4E7B569`, sem assinatura Authenticode própria e sem publicação. A coordenação conferiu o hash e abriu o assistente em modo interativo na conta padrão GIM-Teste, sem UAC. A DA conseguiu listar janelas, mas não acessar a do assistente nesse contexto. Não houve confirmação de destino, instalação ou desinstalação. A tentativa de encerrar somente a prévia retornou acesso negado. Isso delimita a validação interativa pendente. Os smokes empacotados anteriores de campanhas e launcher e o diagnóstico consentido na conta descartável permanecem válidos nos respectivos escopos.
 
+**ML-064 — evidência adicional de abertura:** uma captura do usuário mostra o Inno Setup parando antes de exibir o assistente, com erro 5 (acesso negado) em uma subpasta `is-*.tmp` sob `%LOCALAPPDATA%` do perfil titular. O caminho é compatível com `TEMP` ou `TMP` herdado ao iniciar o processo como outro usuário. A origem do caminho ainda precisa ser confirmada. A próxima validação deve iniciar o Setup a partir da sessão interativa da conta GIM-Teste, após conferir que `TEMP` e `TMP` apontam para pastas graváveis dessa própria conta. Instalação e desinstalação nessa sessão continuam pendentes.
+
 ## Bugs / Inconsistências
 
 ### ML-024 — Permitir cancelar uma venda em andamento no Mercado
