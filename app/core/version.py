@@ -1,3 +1,3 @@
 """Application version displayed by local builds."""
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"

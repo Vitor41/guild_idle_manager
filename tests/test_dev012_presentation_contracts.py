@@ -10,6 +10,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Dev012PresentationContractTests(unittest.TestCase):
+    def test_dock_heading_and_equipment_details_have_local_spacing(self):
+        template = (ROOT / "app/templates/docks/index.html").read_text(encoding="utf-8")
+        css = (ROOT / "app/static/css/main.css").read_text(encoding="utf-8")
+        heading = template.split('<header class="dock-merchant-heading">', 1)[1].split("</header>", 1)[0]
+        self.assertIn("Tempo restante da rotação:", heading)
+        self.assertNotIn("card-icon", heading)
+        self.assertRegex(css, r"\.dock-summary \+ \.merchant-grid\s*\{[^}]*margin-block-start:")
+        self.assertRegex(css, r"\.dock-merchant-heading\s*\{[^}]*text-align:\s*left")
+
+    def test_equipment_card_prioritizes_refinement_level_attributes_and_comparison(self):
+        template = (ROOT / "app/templates/mercenaries/detail.html").read_text(encoding="utf-8")
+        card = template.split('<span class="equipment-picker-option__content">', 1)[1].split("</label>", 1)[0]
+        self.assertIn("<strong>{{ item.display_name }} +{{ item.upgrade_level }}</strong>", card)
+        self.assertIn("<small>Nível mínimo {{ item.required_level }}</small>", card)
+        self.assertIn('class="equipment-picker-option__attributes">Atributos:', card)
+        self.assertIn("<strong>Comparação:", card)
+        self.assertNotIn("class_restriction_label", card)
+
     def test_market_material_estimates_precede_the_sale_controls_and_preserve_unavailable_state(self):
         template = (ROOT / "app/templates/market/index.html").read_text(encoding="utf-8")
         css = (ROOT / "app/static/css/desktop-theme.css").read_text(encoding="utf-8")
@@ -39,7 +57,7 @@ class Dev012PresentationContractTests(unittest.TestCase):
         self.assertIn("repeat(2, minmax(312px, 1fr))", css)
         self.assertIn("@container dock-merchant (max-width: 420px)", css)
 
-    def test_housing_costs_end_before_the_current_and_next_effects(self):
+    def test_building_costs_end_before_the_current_and_next_effects(self):
         template = (ROOT / "app/templates/buildings/index.html").read_text(encoding="utf-8")
         css = (ROOT / "app/static/css/desktop-theme.css").read_text(encoding="utf-8")
         housing = template.split('class="panel building-card" data-building-effect=', 1)[1].split("</article>", 1)[0]
@@ -50,9 +68,9 @@ class Dev012PresentationContractTests(unittest.TestCase):
         self.assertLess(costs, benefit)
         self.assertLess(benefit, next_effect)
         self.assertIn("data-building-effect", template)
-        housing_css = re.search(r"\.building-card\[data-building-effect=\"housing\"\][\s\S]*?\.building-card\[data-building-effect=\"housing\"\] \.building-body \.form-stack \{([^}]*)\}", css)
-        self.assertIsNotNone(housing_css)
-        self.assertIn("12px", housing_css.group(1))
+        card_css = re.search(r"\.building-card\[data-building-effect\] \.building-body \.form-stack \{([^}]*)\}", css)
+        self.assertIsNotNone(card_css)
+        self.assertIn("12px", card_css.group(1))
 
     def test_vigil_team_keeps_rarity_and_status_distinct_and_groups_existing_actions(self):
         component = (ROOT / "app/templates/components/regional_offer_actions.html").read_text(encoding="utf-8")
@@ -72,7 +90,10 @@ class Dev012PresentationContractTests(unittest.TestCase):
         self.assertIn("Preparação concluída · equipe indisponível", regional_supply)
         self.assertIn('"blocked": blocked_count', navigation)
         self.assertIn('.nav-work-indicator[data-state="blocked"]', main_css)
-        self.assertRegex(css, r"\.regional-team-member\[data-rarity=\"rare\"\][^{]*\{\s*border-color:")
+        self.assertIn("solid var(--team-rarity-border,", css)
+        self.assertIn("dashed var(--team-rarity-border,", css)
+        for rarity in ("common", "uncommon", "rare", "epic", "legendary", "mythic"):
+            self.assertRegex(css, rf'\.regional-team-member\[data-rarity="{rarity}"\][^{{]*{{\s*--team-rarity-border:')
         self.assertIn(".regional-team-member:focus-within { outline: 3px solid var(--e-gold-soft); outline-offset: 3px; }", css)
         self.assertIn("gap: 8px", css)
         self.assertIn('href="/guide#vigilia-regional"', vigil)

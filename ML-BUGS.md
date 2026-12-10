@@ -11,8 +11,8 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 - **Limite da suíte Python ampla:** a execução inicial de 383 testes registrou 10 falhas, 11 erros e 4 skips. Os 21 casos afetados passaram em retestes direcionados, mas aquela suíte Python completa não foi repetida e não é declarada aprovada. Separadamente, a suíte Node de 81 testes descrita no status ML-052–057 passou integralmente, sem skips.
 - **Publicação histórica:** `DEV-v0.9.0` foi publicada pelo PR #20; o workflow `42892585858` concluiu verde e a suíte ampla daquela integração passou com 364 testes e 4 skips.
 - O registro começou com 11 anotações em 2026-11-01 e foi ampliado desde então.
-- 65 melhorias registradas: `ML-001` a `ML-065`.
-- 15 bugs registrados: `BUG-001` a `BUG-015`.
+- 67 melhorias registradas: `ML-001` a `ML-067`.
+- 17 bugs registrados: `BUG-001` a `BUG-017`.
 - O lote inicial de 12 correções foi implementado no ramo `fix/ml-bugs-followup`; a validação automatizada daquele lote consta nas respectivas evidências abaixo.
 - A existência de instalador e assinatura confirma a publicação; não equivale ao aceite visual do usuário no aplicativo instalado.
 
@@ -201,6 +201,15 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 - **Pedido:** remover somente esses contadores dos cabeçalhos de Missões e Masmorras, incluindo Chefes quando apresentados nessa tela. Preservar título, imagem, texto contextual e navegação para ofertas da Vigília.
 - **Critério de conclusão:** conferir ambas as telas em campanha nova e existente, sem deixar espaço vazio ou desalinhamento no cabeçalho; não alterar as contagens e estados necessários nas listas, no histórico ou na lógica de coleta.
 - **Implementação/evidência:** removidos o bloco `desktop-operations-intro__counts` e o contador “opções nesta faixa” dos cabeçalhos de `app/templates/missions/index.html` e `app/templates/dungeons/index.html`; o cabeçalho desktop passou a uma coluna em `app/static/css/desktop-theme.css`. Títulos, textos contextuais, links da Vigília, filtros, listas, histórico, atalho de recompensas e botões de coleta foram preservados. Sem alteração de regras, banco, migrações, dependências ou outras telas.
+
+## Retorno visual da 1.0.1 (2026-12-10)
+
+**Status:** aberto para correção e reteste visual; nenhum ajuste implementado neste registro.
+
+- **BUG-016 | Vigília: bordas por raridade ausentes** (ML-061, print 1): no seletor de equipe, os mercenários aparecem com bordas neutras. Usar a cor de raridade já existente em todos os chips, inclusive disponíveis e indisponíveis. No reteste, conferir raridades diferentes e manter foco, seleção e “Indisponível” legíveis e distintos.
+- **ML-066 | Seleção de equipamento: simplificar o card** (ML-063, print 2): manter nome com refino ao lado (`+0`, `+1` etc.); mostrar nível mínimo, atributos e comparação em linhas próprias, com a comparação em negrito. Retirar da lista principal o identificador da instância e os textos técnicos redundantes; preservar a identificação necessária ao selecionar duplicatas ou substituir itens na confirmação. Não mudar compatibilidade, atributos nem cálculo da comparação.
+- **ML-067 | Construções: aplicar o layout a todos os cards** (ML-060, print 3): o Alojamento era o recorte da entrega anterior. Estender a todos os edifícios a separação visual entre custos e benefícios, mantendo “Benefício atual” e “Próximo marco” agrupados. Preservar informações, requisitos e ações. Conferir cards com quantidades diferentes de recursos, bloqueados e no nível máximo.
+- **BUG-017 | Docas: separação da raridade e dos detalhes** (ML-059, print 4): o botão “Detalhes do equipamento” aparece colado à badge, embora a separação já fosse um critério. Colocar o botão em linha própria, com respiro. No mesmo ajuste visual, espaçar “Rotação ativa” do bloco de mercantes, retirar o símbolo de âncora avulso e alinhar à esquerda o cabeçalho do mercante (tipo, nome, doca e tempo restante). Conferir em uma e duas colunas, sem mudar compra, estoque ou rotação.
 
 ## Lote DEV 0.12 e Windows 1.0
 

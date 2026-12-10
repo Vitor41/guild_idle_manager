@@ -76,6 +76,10 @@
 .merchant-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
 .merchant-card, .dock-offer, .dock-offer > *, .dock-offer__details { min-width: 0; }
 .merchant-card > header small { color: var(--muted); }
+.dock-summary + .merchant-grid { margin-block-start: 16px; }
+.merchant-card > .dock-merchant-heading { display: grid; justify-content: start; gap: 4px; text-align: left; }
+.dock-merchant-heading > :is(p, h2) { margin: 0; }
+.dock-offer__details > .equipment-details-trigger { margin-block-start: 8px; }
 .dock-offer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; border-left-width: 3px; }
 .dock-offer__item { display: grid; grid-template-columns: 58px minmax(0, 1fr); align-items: start; gap: 12px; min-width: 0; }
 .dock-offer__icon { flex: 0 0 auto; }
