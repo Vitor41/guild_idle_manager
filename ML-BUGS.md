@@ -10,7 +10,7 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 - **Limite da suíte Python ampla:** a execução inicial de 383 testes registrou 10 falhas, 11 erros e 4 skips. Os 21 casos afetados passaram em retestes direcionados, mas aquela suíte Python completa não foi repetida e não é declarada aprovada. Separadamente, a suíte Node de 81 testes descrita no status ML-052–057 passou integralmente, sem skips.
 - **Publicação histórica:** `DEV-v0.9.0` foi publicada pelo PR #20; o workflow `42892585858` concluiu verde e a suíte ampla daquela integração passou com 364 testes e 4 skips.
 - O registro começou com 11 anotações em 2026-11-01 e foi ampliado desde então.
-- 64 melhorias registradas: `ML-001` a `ML-064`.
+- 65 melhorias registradas: `ML-001` a `ML-065`.
 - 15 bugs registrados: `BUG-001` a `BUG-015`.
 - O lote inicial de 12 correções foi implementado no ramo `fix/ml-bugs-followup`; a validação automatizada daquele lote consta nas respectivas evidências abaixo.
 - A existência de instalador e assinatura confirma a publicação; não equivale ao aceite visual do usuário no aplicativo instalado.
@@ -203,7 +203,13 @@ Registro das anotações de gameplay e acompanhamento das correções, iniciado 
 
 ## Lote DEV 0.12 e Windows 1.0
 
-**Status corrente:** DEV 0.12 (ML-058–063) aprovada por CR e DA no runtime `8e13e731055507576c58650a4663a4746fa07b3f` e publicada separadamente pelo PR #27, com histórico no PR #28. A validação usou campanhas descartáveis, nos limites do relatório DA. ML-064 segue local e pendente da validação interativa do Setup 1.0.
+**Status corrente:** DEV 0.12 (ML-058–063) aprovada por CR e DA no runtime `8e13e731055507576c58650a4663a4746fa07b3f` e publicada separadamente pelo PR #27, com histórico no PR #28. A validação usou campanhas descartáveis, nos limites do relatório DA. ML-064 entregue localmente: Setup 1.0.0 validado na conta de teste, sem publicação.
+
+**ML-064 — validação final local (2026-12-09):** no chat “Leitura do LEIA-ME”, o teste interativo em GIM-Teste confirmou TEMP/TMP graváveis, SHA-256 do Setup, cancelamento sem criar pastas do programa ou dos dados, instalação por usuário sem elevação, abertura pelo atalho na versão 1.0.0 stable com WebView2, criação e reabertura da mesma campanha e desinstalação pela interface do Windows. Após desinstalar, a pasta do programa e os atalhos estavam ausentes; a entrada de Aplicativos instalados havia sido removida. O banco descartável permaneceu no mesmo caminho e com SHA-256 idêntico antes e depois. O erro de abertura registrado abaixo não ocorreu nesse fluxo. O teste foi feito em conta separada no mesmo Windows, não em Windows limpo; o comportamento sem WebView2 e a recusa com junction ou marcador adulterado não foram exercitados pela interface. Essas proteções foram avaliadas na revisão de código do instalador. Atualizações automáticas da stable local ficaram desativadas por falta da chave pública de assinatura. Nenhum save real foi acessado e a versão 1.0 não foi publicada.
+
+**Artefato local:** `GuildIdleManager-1.0.0-stable-Setup.exe` e `LEIA-ME.txt` na pasta de teste do instalador em Documentos Públicos. Windows x64 com Microsoft Edge WebView2 Runtime. Setup sem assinatura Authenticode própria; SHA-256 `6546F7CFEDF406C950FA9C13355B4796F9F21639BEEFB5901887228CF4E7B569`.
+
+**ML-065 | PRD assinada e atualização pelo launcher (2026-12-10) — em desenvolvimento:** promover o mesmo SHA aprovado e publicado em DEV, com chave Ed25519 exclusiva para stable. O launcher deve detectar a versão mais nova, validar manifesto e Setup, pedir confirmação, atualizar apenas a instalação stable e abrir a versão instalada. Cancelamento, falha, recusa de downgrade e rollback devem preservar a instalação anterior, os dados stable e a DEV. O teste integrado não pode usar o save atual nem depender da conta GIM-Teste. Ambientes PRD configurados no GitHub com restrição à main e aprovação obrigatória para publicar; fluxo e operação em `docs/RELEASE_DEV_PRD.md`. Nenhuma PRD assinada foi publicada neste checkpoint.
 
 - **ML-058 | Mercado** (`image(20261209-180136).png`): compactar o card de Kit de Suprimentos, alinhar quantidade, MAX e Vender e agrupar preço unitário, total e prazo sem suprimir dados.
 - **ML-059 | Docas** (`image(20261209-180138).png`): cards compactos em duas colunas quando couber, ou uma em largura estreita; preservar dados, separar raridade dos detalhes e alinhar Quantidade e Comprar.
