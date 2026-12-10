@@ -1,0 +1,52 @@
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from app.desktop.stable_runtime_swap import StableRuntimeSwap, fingerprint_tree
+from app.desktop.stable_swap_cli import apply
+
+
+class StableSwapCliTests(TestCase):
+    def test_receipt_failure_then_two_successive_upgrades(self):
+        with TemporaryDirectory() as directory:
+            local = Path(directory)
+            root = local / "Programs" / "GuildIdleManagerStable"
+            active = root / "runtime"
+            active.mkdir(parents=True)
+            (active / "old").write_text("old")
+            marker = root / ".gim-desktop-install.json"
+            marker.write_text('{"product":"org.guildidlemanager.desktop","channel":"stable","version":"1.0.0"}')
+            temp = local / "temp"
+            staging = temp / "gim-release-update-fixture"
+            staging.mkdir(parents=True)
+            receipt = staging / (".setup-result-" + "a" * 32 + ".txt")
+            env = {"LOCALAPPDATA": str(local), "TEMP": str(temp), "GIM_SETUP_RESULT": str(receipt),
+                   "GIM_SETUP_EXPECTED_LOCALAPPDATA": str(local)}
+            source = local / "payload"
+            source.mkdir()
+            (source / "new").write_text("new")
+            real_publish = StableRuntimeSwap._publish
+
+            def fail_receipt(transaction, destination, content):
+                if destination == receipt:
+                    raise PermissionError("fixture")
+                return real_publish(transaction, destination, content)
+
+            with patch.dict(os.environ, env):
+                with patch.object(StableRuntimeSwap, "_publish", fail_receipt):
+                    with self.assertRaises(PermissionError):
+                        apply("1.0.1", fingerprint_tree(source), source)
+                self.assertTrue((active / "old").exists())
+                self.assertEqual(json.loads(marker.read_text())["version"], "1.0.0")
+                apply("1.0.1", fingerprint_tree(source), source)
+                self.assertIn("SUCCESS|1.0.1|", receipt.read_text())
+                receipt.unlink()
+                (source / "new").write_text("newer")
+                apply("1.0.2", fingerprint_tree(source), source)
+                self.assertIn("SUCCESS|1.0.2|", receipt.read_text())
+                self.assertFalse((active / "old").exists())
+                self.assertEqual((active / "new").read_text(), "newer")
+                self.assertFalse((root / "runtime-upgrade.identity.json").exists())

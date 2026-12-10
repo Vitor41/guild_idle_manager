@@ -162,18 +162,50 @@ end;
 
 function InitializeUninstall: Boolean;
 var
-  MarkerPath: String;
+  MarkerPath, Prefix, Version: String;
   Marker: AnsiString;
+  Parts: TArrayOfString;
+  I, Number: Integer;
 begin
   Result := False;
   if InstallPathAllowed and SafeInstalledTree(ExpandConstant('{app}')) then
   begin
     MarkerPath := ExpandConstant('{app}\.gim-desktop-install.json');
     if LoadStringFromFile(MarkerPath, Marker) then
-      Result := Marker = StableMarker;
+    begin
+      Prefix := '{"product":"org.guildidlemanager.desktop","channel":"stable","version":"';
+      if (Copy(Marker, 1, Length(Prefix)) = Prefix) and
+         (Copy(Marker, Length(Marker) - 1, 2) = '"}') then
+      begin
+        Version := Copy(Marker, Length(Prefix) + 1, Length(Marker) - Length(Prefix) - 2);
+        Parts := StringSplit(Version, ['.'], stAll);
+        Result := GetArrayLength(Parts) = 3;
+        if Result then
+          for I := 0 to 2 do
+          begin
+            Number := StrToIntDef(Parts[I], -1);
+            if (Number < 0) or (IntToStr(Number) <> Parts[I]) then
+              Result := False;
+          end;
+      end;
+    end;
   end;
+  Result := Result and (GetFileAttributes(ExpandConstant('{app}\runtime-upgrade.identity.json')) = MissingAttributes);
   if not Result then
     MsgBox('A desinstalação foi recusada porque o destino, os arquivos ou a identidade stable não puderam ser confirmados.', mbError, MB_OK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Runtime: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Runtime := ExpandConstant('{app}\runtime');
+    if InstallPathAllowed and SafeInstalledTree(Runtime) then
+      if not DelTree(Runtime, True, True, True) then
+        Log('Não foi possível remover todos os arquivos restantes do runtime stable.');
+  end;
 end;
 
 function InitializeSetup: Boolean;

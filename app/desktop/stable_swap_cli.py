@@ -5,6 +5,7 @@ import json
 import msvcrt
 import os
 import re
+import shutil
 from pathlib import Path
 
 from app.desktop.stable_runtime_swap import StableRuntimeSwap, _attributes, fingerprint_tree
@@ -31,6 +32,8 @@ def apply(version: str, expected: str, source: Path) -> None:
 
 def _apply_locked(transaction, marker, version, expected, source, local):
     _attributes(marker)
+    metadata = transaction.root / "runtime-upgrade.identity.json"
+    _recover_identity(transaction, marker, metadata)
     identity = json.loads(marker.read_text(encoding="utf-8"))
     if identity.get("product") != "org.guildidlemanager.desktop" or identity.get("channel") != "stable":
         raise ValueError("Identidade da instalação stable inválida.")
@@ -48,36 +51,83 @@ def _apply_locked(transaction, marker, version, expected, source, local):
                 raise ValueError("Pasta do recibo indisponível.")
         if _attributes(result) is not None:
             raise ValueError("Recibo já existe.")
-    if _attributes(transaction.journal) is not None:
-        if _attributes(transaction.committed) is not None:
-            raise ValueError("Atualização confirmada pendente de inspeção.")
-        transaction.rollback()
     if version_tuple(version) <= version_tuple(identity["version"]):
         raise ValueError("A atualização exige uma versão superior.")
     if _attributes(transaction.next) is not None:
         if fingerprint_tree(transaction.next) != expected:
             raise ValueError("Árvore preparada anteriormente diverge.")
     else:
-        import shutil
-
         shutil.copytree(source, transaction.next)
-    transaction.begin(expected)
     old_marker = marker.read_text(encoding="utf-8")
-    marker_pending = transaction.root / "runtime-marker.next"
+    identity["version"] = version
+    new_marker = json.dumps(identity, separators=(",", ":"))
+    transaction._publish(metadata, json.dumps({
+        "old_marker": old_marker, "new_marker": new_marker,
+        "old": fingerprint_tree(transaction.active), "new": expected,
+    }))
     try:
-        identity["version"] = version
-        transaction._publish(marker_pending, json.dumps(identity, separators=(",", ":")))
-        marker_pending.replace(marker)
-        transaction.commit()
+        transaction.begin(expected)
+        _replace_marker(transaction, marker, new_marker)
         if result is not None:
             transaction._publish(result, f"SUCCESS|{version}|{transaction.root}|{local}")
-        transaction.cleanup()
+        transaction.commit()
     except Exception:
-        if _attributes(transaction.committed) is None:
-            transaction.rollback()
-            transaction._publish(marker_pending.with_suffix(".restore"), old_marker)
-            marker_pending.with_suffix(".restore").replace(marker)
+        _recover_identity(transaction, marker, metadata)
         raise
+    _recover_identity(transaction, marker, metadata)
+
+
+def _replace_marker(transaction, marker: Path, content: str) -> None:
+    pending = transaction.root / "runtime-marker.next"
+    if _attributes(pending) is None:
+        transaction._publish(pending, content)
+    if pending.read_text(encoding="utf-8") != content:
+        raise ValueError("Marcador intermediário divergente.")
+    pending.replace(marker)
+
+
+def _recover_identity(transaction, marker: Path, metadata: Path) -> None:
+    if _attributes(metadata) is None:
+        if any(_attributes(path) is not None for path in (
+            transaction.journal, transaction.committed, transaction.backup, transaction.cleanup_manifest,
+        )):
+            raise ValueError("Atualização pendente sem registro de identidade.")
+        return
+    record = json.loads(metadata.read_text(encoding="utf-8"))
+    current = marker.read_text(encoding="utf-8")
+    if current not in (record["old_marker"], record["new_marker"]):
+        raise ValueError("Identidade da instalação diverge da transação.")
+    acknowledged = False
+    if _attributes(transaction.journal) is not None:
+        journal = transaction._read()
+        if (journal["old"], journal["new"]) != (record["old"], record["new"]):
+            raise ValueError("Journal e identidade da transação divergem.")
+        acknowledged = transaction._confirmed(journal)
+        if acknowledged:
+            if current != record["new_marker"]:
+                raise ValueError("Marcador confirmado diverge da atualização.")
+            transaction.cleanup()
+            transaction.journal.unlink()
+        else:
+            transaction.rollback()
+    elif fingerprint_tree(transaction.active) == record["new"]:
+        acknowledged = current == record["new_marker"] and _attributes(transaction.backup) is None
+        if not acknowledged:
+            raise ValueError("Não foi possível provar o encerramento da atualização.")
+    if not acknowledged:
+        if fingerprint_tree(transaction.active) != record["old"]:
+            raise ValueError("Não foi possível provar a restauração da versão anterior.")
+        pending = transaction.root / "runtime-marker.next"
+        if _attributes(pending) is not None:
+            if pending.read_text(encoding="utf-8") not in (record["old_marker"], record["new_marker"]):
+                raise ValueError("Marcador intermediário divergente.")
+            pending.unlink()
+        if current != record["old_marker"]:
+            _replace_marker(transaction, marker, record["old_marker"])
+    else:
+        transaction.committed.unlink(missing_ok=True)
+        transaction.cleanup_manifest.unlink(missing_ok=True)
+    metadata.unlink()
 
 
 if __name__ == "__main__":
