@@ -187,7 +187,7 @@
         <dialog class="equipment-picker-dialog" id="equipment-picker-{{ mercenary.id }}" aria-labelledby="equipment-picker-title-{{ mercenary.id }}" data-equipment-picker>
           <form id="equipment-picker-form-{{ mercenary.id }}" class="equipment-picker__form" method="post" action="/mercenaries/{{ mercenary.id }}/equip" data-equipment-picker-form data-equipment-swap data-revalidate-on-error="equipment">
             <header class="equipment-picker__header">
-              <div><p class="eyebrow">Equipar item</p><h2 id="equipment-picker-title-{{ mercenary.id }}" tabindex="-1">{{ mercenary.name }}</h2><p>{{ mercenary.class_label }} · nível {{ mercenary.level }} · classe e nível validados ao enviar</p></div>
+              <div><p class="eyebrow">Equipar item</p><h2 id="equipment-picker-title-{{ mercenary.id }}" tabindex="-1">{{ mercenary.name }}</h2><p>{{ mercenary.class_label }} · nível {{ mercenary.level }}</p></div>
               <button class="secondary-button equipment-picker__close" type="button" aria-label="Fechar seleção de equipamento" data-equipment-picker-close>×</button>
             </header>
             <div class="equipment-picker__body">
@@ -198,9 +198,12 @@
                     <label class="equipment-picker-option" data-rarity="{{ item.item_template.rarity or '' }}" for="equipment-choice-{{ item.id }}">
                       <input id="equipment-choice-{{ item.id }}" type="radio" name="item_instance_id" value="{{ item.id }}" data-equipment-item data-instance-name="{{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %}" data-slot-label="{{ item.slot_label }}" data-rarity-label="{{ item.rarity_label }}" data-required-level="{{ item.required_level }}" data-occupied-count="{{ item.occupied_slot_count }}" data-slot-capacity="{{ item.slot_capacity }}" data-power="{{ item.equipment_power_score }}" data-comparison="{{ '+' if item.comparison_delta >= 0 else '' }}{{ item.comparison_delta }}" data-replacement-required="{{ 'true' if item.replacement_required else 'false' }}" data-replacement-candidate-ids="{{ item.replacement_candidate_ids|tojson }}" data-auto-replacement-item-id="{{ item.auto_replacement_item_id or '' }}" data-auto-replacement-name="{{ item.auto_replacement_item_name or '' }}" data-auto-replacement-slot="{{ item.auto_replacement_slot_label or '' }}"{% if item.id == selected_equipment_item_id %} checked{% endif %}>
                       {% if item.icon_path %}<img class="equipment-picker-option__icon" src="{{ url_for('static', path=item.icon_path) }}" width="48" height="48" alt="">{% else %}<span class="equipment-picker-option__icon equipment-picker-option__fallback" aria-hidden="true">{{ item.view_icon if item.view_icon is defined else '◇' }}</span>{% endif %}
-                      <span class="equipment-picker-option__content"><strong>{{ item.display_name }}{% if item.upgrade_level > 0 %} +{{ item.upgrade_level }}{% endif %}</strong><small>Instância #{{ item.id }} · {{ item.slot_label }} · {{ item.rarity_label }} · nível mínimo {{ item.required_level }} · refino +{{ item.upgrade_level }}</small><small>{{ item.class_restriction_label }} · poder {{ item.equipment_power_score }} · comparação {{ '+' if item.comparison_delta >= 0 else '' }}{{ item.comparison_delta }}</small>
-                        {% if item.equipment_bonus_groups_view %}<small class="equipment-picker-option__attributes">Atributos: {% for bonus in item.equipment_bonus_groups_view %}{{ bonus.label }} +{{ bonus.total_value }}{% if not loop.last %} · {% endif %}{% endfor %}</small>{% endif %}
-                        {% if item.bonus_rolls_view %}<span class="equipment-picker-option__bonuses">{% for roll in item.bonus_rolls_view %}<span>{% if roll.kind == 'strong' %}FORTE {{ roll.label }} +{{ roll.value }}{% else %}{{ roll.label }}{% endif %}</span>{% endfor %}</span>{% endif %}
+                      <span class="equipment-picker-option__content">
+                        <strong>{{ item.display_name }} +{{ item.upgrade_level }}</strong>
+                        {% if item.needs_instance_label %}<small>Instância #{{ item.id }}</small>{% endif %}
+                        <small>Nível mínimo {{ item.required_level }}</small>
+                        <small class="equipment-picker-option__attributes">Atributos: {% for bonus in item.equipment_bonus_groups_view %}{{ bonus.label }} +{{ bonus.total_value }}{% if not loop.last %} · {% endif %}{% else %}Nenhum{% endfor %}</small>
+                        <strong>Comparação: {{ '+' if item.comparison_delta >= 0 else '' }}{{ item.comparison_delta }}</strong>
                       </span>
                     </label>
                   {% endfor %}

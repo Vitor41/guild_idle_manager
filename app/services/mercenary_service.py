@@ -166,6 +166,15 @@ def get_mercenaries_page_context(
     }
 
 
+def annotate_duplicate_equipment(items):
+    counts = {}
+    for item in items:
+        key = (item.display_name, item.upgrade_level)
+        counts[key] = counts.get(key, 0) + 1
+    for item in items:
+        item.needs_instance_label = counts[(item.display_name, item.upgrade_level)] > 1
+
+
 def get_mercenary_detail_context(
     db: Session,
     guild: Guild,
@@ -202,6 +211,7 @@ def get_mercenary_detail_context(
         item.icon_path = get_item_icon_path(item)
         item.slot_label = get_equipment_slot_label(item.equipment_slot)
         annotate_item_bonus_view(item)
+    annotate_duplicate_equipment(available_equipment)
     return {
         "mercenary": mercenary,
         "attribute_summary": summary,

@@ -34,6 +34,8 @@ from app.models import (
     SupplyWorkshopJob,
 )
 from app.services.navigation_work_status_service import get_navigation_work_status
+from app.services.regional_preparation_service import annotate_prepared_team
+from types import SimpleNamespace
 from app.services.equipment_service import get_party_power_score
 from app.services.regional_event_service import build_portal_boss_snapshot
 
@@ -88,6 +90,33 @@ class NavigationWorkStatusTests(unittest.TestCase):
     def tearDown(self):
         self.db.close()
         self.engine.dispose()
+
+    def test_unavailable_prepared_members_keep_rare_and_epic_rarity(self):
+        self.worker.rarity = "rare"
+        self.worker.status = "mission"
+        epic = Mercenary(
+            guild_id=self.guild.id, class_id=self.mercenary_class.id, name="Épico QA",
+            power=1, vitality=1, agility=1, intelligence=1, luck=1,
+            rarity="epic", status="mission",
+        )
+        self.db.add(epic)
+        self.db.flush()
+        offer = SimpleNamespace(
+            id=123, supply_preparation_started_at_utc=self.now,
+            supply_preparation_ends_at_utc=self.now,
+            supply_preparation_snapshot_json=json.dumps({
+                "schema": 1, "supply": "regional_group_supply",
+                "prepared_for_offer_id": 123,
+                "mercenary_ids": [self.worker.id, epic.id, self.other_worker.id],
+            }),
+        )
+        annotate_prepared_team(self.db, self.guild.id, offer)
+        members = {member["id"]: member for member in offer.unavailable_prepared_mercenaries}
+        self.assertEqual(members[str(self.worker.id)]["rarity"], "rare")
+        self.assertEqual(members[str(epic.id)]["rarity"], "epic")
+        self.assertIsNone(members[str(self.other_worker.id)]["rarity"])
+        self.assertEqual(members[str(self.other_worker.id)]["name"], "Integrante preparado")
+        self.assertFalse(offer.prepared_team_can_start)
 
     def _run(self, model, guild_id, *, ends_in_seconds, **values):
         row = model(

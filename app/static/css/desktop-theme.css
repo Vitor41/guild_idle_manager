@@ -672,18 +672,18 @@ body[data-app-mode="desktop"] .merchant-card .dock-offer .equipment-details-trig
 }
 
 /* The housing card keeps its cost, current benefit and next milestone together. */
-body[data-app-mode="desktop"] .building-card[data-building-effect="housing"] {
+body[data-app-mode="desktop"] .building-card[data-building-effect] {
   align-self: start;
   min-height: 0;
   height: auto;
 }
-body[data-app-mode="desktop"] .building-card[data-building-effect="housing"] .building-body { flex: 0 0 auto; }
-body[data-app-mode="desktop"] .building-card[data-building-effect="housing"] .building-cost-section {
+body[data-app-mode="desktop"] .building-card[data-building-effect] .building-body { flex: 0 0 auto; }
+body[data-app-mode="desktop"] .building-card[data-building-effect] .building-cost-section {
   margin-bottom: 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid rgba(233, 198, 116, .22);
 }
-body[data-app-mode="desktop"] .building-card[data-building-effect="housing"] .building-body .form-stack {
+body[data-app-mode="desktop"] .building-card[data-building-effect] .building-body .form-stack {
   margin-top: 12px;
   padding-top: 0;
 }

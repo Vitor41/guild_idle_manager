@@ -1,5 +1,12 @@
 # Histórico de alterações
 
+## 1.0.2 — Ajustes de interface
+
+- Exibe bordas por raridade na seleção de equipes da Vigília, mantendo o estado de indisponibilidade.
+- Simplifica a leitura de refino, nível, atributos e comparação na seleção de equipamento.
+- Padroniza a separação entre custos e benefícios em todos os cards de Construções.
+- Alinha o cabeçalho dos mercantes e melhora os espaçamentos nas Docas.
+
 ## 1.0.1 — Canal Windows stable assinado
 
 - Separa os canais DEV e stable e promove para PRD o mesmo código que passou pela DEV.
