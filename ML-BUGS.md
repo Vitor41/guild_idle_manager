@@ -833,3 +833,5 @@ Escopo registrado em 2026-12-09. ML-058–063 estão implementadas no candidato 
 - **Descartada:** decisão documentada para não implementar.
 
 Ao concluir ou alterar qualquer item, atualizar este documento com evidência, commit/versão quando aplicável e resultado de validação. Depois de push, PR/merge e publicação de versão assinada, registrar aqui os hashes/links e a versão entregue antes de encerrar a rodada. Não remover itens encerrados; preservar o histórico de status.
+
+**Reteste CR do 2dc5e66:** a Vigília passou a consultar disponibilidade e término do preparo no servidor, inclusive na virada do cronômetro, mantendo o formulário existente. O teste simula o HTML antigo ainda indicando equipe livre enquanto a consulta retorna integrante ocupado. O cooldown exibe “A calcular” até iniciar a contagem regressiva. Validação local: 90 testes Node e 10 contratos Python. Reteste visual em duas janelas pendente.
