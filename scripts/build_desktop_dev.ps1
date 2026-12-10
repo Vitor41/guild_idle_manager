@@ -98,6 +98,8 @@ $env:GIM_BUILD_RELEASE_CONFIG_FILE = $distributionConfigFile
 try {
     & $python (Join-Path $repo 'scripts\verify_build_python_ssl.py')
     if ($LASTEXITCODE -ne 0) { throw 'Use uma distribuicao oficial do CPython sem patch externo em ssl.py.' }
+    & $python -c "import _tkinter, tkinter; root = tkinter.Tk(); print(root.tk.call('package', 'require', 'Tk')); root.destroy()"
+    if ($LASTEXITCODE -ne 0) { throw 'O Python de build precisa de tkinter, _tkinter e Tcl/Tk funcionais. O launcher depende deles.' }
     & $python -m PyInstaller --noconfirm --clean --distpath $buildRoot --workpath (Join-Path $buildRoot 'pyinstaller-work') (Join-Path $repo 'packaging\desktop\GuildIdleManager.spec')
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller terminou com codigo $LASTEXITCODE" }
 
