@@ -162,12 +162,7 @@ def _apply_locked(transaction, marker, version, expected, source, local, app_id)
     except Exception:
         _recover_identity(transaction, marker, metadata, app_id)
         raise
-    try:
-        _recover_identity(transaction, marker, metadata, app_id)
-    except OSError:
-        if _attributes(transaction.journal) is None or not transaction._confirmed(transaction._read()):
-            raise
-        print("Atualização confirmada; limpeza pendente.")
+    _recover_identity(transaction, marker, metadata, app_id, defer_cleanup_failure=True)
 
 
 def _replace_marker(transaction, marker: Path, content: str) -> None:
@@ -179,7 +174,7 @@ def _replace_marker(transaction, marker: Path, content: str) -> None:
     pending.replace(marker)
 
 
-def _recover_identity(transaction, marker: Path, metadata: Path, app_id) -> None:
+def _recover_identity(transaction, marker: Path, metadata: Path, app_id, *, defer_cleanup_failure=False) -> None:
     if _attributes(metadata) is None:
         if any(_attributes(path) is not None for path in (
             transaction.journal, transaction.committed, transaction.backup, transaction.cleanup_manifest,
@@ -193,6 +188,11 @@ def _recover_identity(transaction, marker: Path, metadata: Path, app_id) -> None
     current = marker.read_text(encoding="utf-8")
     if current not in (record["old_marker"], record["new_marker"]):
         raise ValueError("Identidade da instalação diverge da transação.")
+    inventory_pending = _inventory(transaction).with_suffix(".next")
+    pending_exists = _attributes(inventory_pending) is not None
+    if pending_exists:
+        if inventory_pending.read_text(encoding="utf-8") not in (record["old_inventory"], record["new_inventory"]):
+            raise ValueError("Inventário intermediário diverge da transação.")
     acknowledged = False
     if _attributes(transaction.journal) is not None:
         journal = transaction._read()
@@ -202,7 +202,18 @@ def _recover_identity(transaction, marker: Path, metadata: Path, app_id) -> None
         if acknowledged:
             if current != record["new_marker"]:
                 raise ValueError("Marcador confirmado diverge da atualização.")
-            transaction.cleanup()
+            if _read_inventory(transaction) != record["new_inventory"]:
+                raise ValueError("Inventário confirmado divergente.")
+            _set_registration(transaction, app_id, json.loads(record["new_marker"])["version"])
+            if pending_exists:
+                inventory_pending.unlink()
+            try:
+                transaction.cleanup()
+            except (OSError, ValueError) as error:
+                if not defer_cleanup_failure:
+                    raise
+                print(f"Atualização confirmada; limpeza pendente: {error}")
+                return
             transaction.journal.unlink()
         else:
             transaction.rollback()
@@ -224,6 +235,8 @@ def _recover_identity(transaction, marker: Path, metadata: Path, app_id) -> None
         current_inventory = _read_inventory(transaction)
         if current_inventory not in (record["old_inventory"], record["new_inventory"]):
             raise ValueError("Inventário instalado divergente.")
+        if pending_exists:
+            inventory_pending.unlink()
         if record["old_inventory"] is None:
             _inventory(transaction).unlink(missing_ok=True)
         else:

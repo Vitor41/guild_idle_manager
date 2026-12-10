@@ -11,6 +11,55 @@ from app.desktop.stable_runtime_swap import _tree_entries
 
 
 class StableSwapCliTests(TestCase):
+    def test_inventory_pending_and_cleanup_divergence(self):
+        class Interrupted(BaseException):
+            pass
+
+        with TemporaryDirectory() as directory:
+            local = Path(directory)
+            root = local / "Programs" / "GuildIdleManagerStable"
+            active = root / "runtime"
+            active.mkdir(parents=True)
+            (active / "old").write_text("old")
+            marker = root / ".gim-desktop-install.json"
+            marker.write_text('{"product":"org.guildidlemanager.desktop","channel":"stable","version":"1.0.0"}')
+            (root / "runtime-inventory.json").write_text(json.dumps(_tree_entries(active)))
+            source = local / "payload"
+            source.mkdir()
+            (source / "new").write_text("new")
+            temp = local / "temp"
+            staging = temp / "gim-release-update-fixture"
+            staging.mkdir(parents=True)
+            receipt = staging / (".setup-result-" + "b" * 32 + ".txt")
+            env = {"LOCALAPPDATA": str(local), "TEMP": str(temp), "GIM_SETUP_RESULT": str(receipt),
+                   "GIM_SETUP_EXPECTED_LOCALAPPDATA": str(local)}
+            real_publish = StableRuntimeSwap._publish
+
+            def interrupt(transaction, destination, content):
+                real_publish(transaction, destination, content)
+                if destination.name == "runtime-inventory.next":
+                    raise Interrupted()
+
+            real_cleanup = StableRuntimeSwap.cleanup
+
+            def divergent_cleanup(transaction):
+                (transaction.backup / "unknown").write_text("preserve")
+                real_cleanup(transaction)
+
+            with patch.dict(os.environ, env):
+                with patch.object(StableRuntimeSwap, "_publish", interrupt):
+                    with self.assertRaises(Interrupted):
+                        apply("1.0.1", fingerprint_tree(source), source)
+                self.assertTrue((root / "runtime-inventory.next").exists())
+                self.assertFalse(receipt.exists())
+                with patch.object(StableRuntimeSwap, "cleanup", divergent_cleanup):
+                    apply("1.0.1", fingerprint_tree(source), source)
+                self.assertFalse((root / "runtime-inventory.next").exists())
+                self.assertEqual(json.loads(marker.read_text())["version"], "1.0.1")
+                self.assertEqual(receipt.read_text(), f"SUCCESS|1.0.1|{root}|{local}")
+                self.assertEqual((root / "runtime.backup" / "unknown").read_text(), "preserve")
+                self.assertTrue((root / "runtime-upgrade.identity.json").exists())
+
     def test_uninstall_only_matching_inventory_files(self):
         with TemporaryDirectory() as directory:
             transaction = StableRuntimeSwap(Path(directory))
